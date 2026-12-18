@@ -133,28 +133,28 @@ You must have Node 24, pnpm 11 and Docker. To get pnpm, run `corepack enable` or
 
 ### Environment variables (`.env.example`)
 
-| Variable                | Default                    | Purpose                                                                                                                                                          |
-| ----------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `NODE_ENV`              | `development`              | `development`, `test` or `production`. In production, the refresh cookie is `Secure` by default and the API refuses the `change-me` secret                       |
-| `PORT`                  | `3000`                     | The port of the API                                                                                                                                              |
-| `DATABASE_URL`          | local compose Postgres     | The PostgreSQL connection string                                                                                                                                 |
-| `REDIS_URL`             | `redis://localhost:6379/0` | The Redis server for the BullMQ queue and the rate-limit counters                                                                                                |
-| `JWT_ACCESS_SECRET`     | placeholder                | The HMAC secret for access tokens. It must have a minimum of 32 characters                                                                                       |
-| `JWT_ACCESS_TTL`        | `900`                      | The life of an access token, in seconds                                                                                                                          |
-| `REFRESH_TTL_DAYS`      | `7`                        | The life of a refresh token, in days                                                                                                                             |
-| `HOLD_TTL_MINUTES`      | `10`                       | The time that an unpaid booking holds its seats                                                                                                                  |
-| `EXPIRY_WORKER_ENABLED` | `true`                     | Runs the BullMQ worker that stops holds at the correct time                                                                                                      |
-| `SWEEPER_ENABLED`       | `true`                     | Runs the sweeper. Each minute, the sweeper releases the holds that a job did not release                                                                         |
-| `PLATFORM_FEE_BPS`      | `1000`                     | The platform fee in basis points (1000 = 10%)                                                                                                                    |
-| `CURRENCY`              | `BDT`                      | The currency code. All amounts are integers in minor units                                                                                                       |
-| `CORS_ORIGINS`          | `http://localhost:5173`    | The browser origins that the API accepts, with a comma between them                                                                                              |
-| `THROTTLE_TTL_MS`       | `60000`                    | The time window of the rate limit                                                                                                                                |
-| `THROTTLE_LIMIT`        | `100`                      | The maximum requests in each window for each user, or for each IP address if there is no user. Auth endpoints have a limit of 10 each minute for each IP address |
-| `TRUST_PROXY`           | `false`                    | Set it to `true` only behind a proxy that you trust. Then the per-IP limits use the address of the client                                                        |
-| `COOKIE_SECURE`         | `true` in production       | The `Secure` flag on the refresh cookie. The compose demo sets `false` because it uses plain http on localhost                                                   |
-| `DB_POOL_MAX`           | `10`                       | The number of PostgreSQL connections for each API instance (1 to 100)                                                                                            |
-| `DB_TX_MAX_WAIT_MS`     | `5000`                     | The maximum wait for a connection from the pool. After this time, the request gets `503`                                                                         |
-| `DB_TX_TIMEOUT_MS`      | `10000`                    | The maximum time of a transaction. After this time, the database cancels the transaction                                                                         |
+| Variable                | Default                    | Purpose                                                                                                                                                                           |
+| ----------------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`              | `development`              | `development`, `test` or `production`. In production, the refresh cookie is `Secure` by default and the API refuses the `change-me` secret                                        |
+| `PORT`                  | `3000`                     | The port of the API                                                                                                                                                               |
+| `DATABASE_URL`          | local compose Postgres     | The PostgreSQL connection string                                                                                                                                                  |
+| `REDIS_URL`             | `redis://localhost:6379/0` | The Redis server for the BullMQ queue and the rate-limit counters                                                                                                                 |
+| `JWT_ACCESS_SECRET`     | placeholder                | The HMAC secret for access tokens. It must have a minimum of 32 characters                                                                                                        |
+| `JWT_ACCESS_TTL`        | `900`                      | The life of an access token, in seconds                                                                                                                                           |
+| `REFRESH_TTL_DAYS`      | `7`                        | The life of a refresh token, in days                                                                                                                                              |
+| `HOLD_TTL_MINUTES`      | `10`                       | The time that an unpaid booking holds its seats                                                                                                                                   |
+| `EXPIRY_WORKER_ENABLED` | `true`                     | Runs the BullMQ worker that stops holds at the correct time                                                                                                                       |
+| `SWEEPER_ENABLED`       | `true`                     | Runs the sweeper. Each minute, the sweeper releases the holds that a job did not release                                                                                          |
+| `PLATFORM_FEE_BPS`      | `1000`                     | The platform fee in basis points (1000 = 10%)                                                                                                                                     |
+| `CURRENCY`              | `BDT`                      | The currency code. All amounts are integers in minor units                                                                                                                        |
+| `CORS_ORIGINS`          | `http://localhost:5173`    | The browser origins that the API accepts, with a comma between them                                                                                                               |
+| `THROTTLE_TTL_MS`       | `60000`                    | The time window of the rate limit                                                                                                                                                 |
+| `THROTTLE_LIMIT`        | `100`                      | The maximum requests in each window for each endpoint and each user, or each IP address if there is no user. Each auth endpoint has a limit of 10 each minute for each IP address |
+| `TRUST_PROXY`           | `false`                    | Set it to `true` only behind a proxy that you trust. Then the per-IP limits use the address of the client                                                                         |
+| `COOKIE_SECURE`         | `true` in production       | The `Secure` flag on the refresh cookie. The compose demo sets `false` because it uses plain http on localhost                                                                    |
+| `DB_POOL_MAX`           | `10`                       | The number of PostgreSQL connections for each API instance (1 to 100)                                                                                                             |
+| `DB_TX_MAX_WAIT_MS`     | `5000`                     | The maximum wait for a connection from the pool. After this time, the request gets `503`                                                                                          |
+| `DB_TX_TIMEOUT_MS`      | `10000`                    | The maximum time of a transaction. After this time, the database cancels the transaction                                                                                          |
 
 `POSTGRES_PORT`, `REDIS_PORT`, `POSTGRES_USER` and `POSTGRES_PASSWORD` change the compose defaults. `API_PORT`, `WEB_PORT` and `COMPOSE_JWT_ACCESS_SECRET` apply only to the `full` profile.
 
@@ -202,7 +202,7 @@ pnpm proof
 ```
 
 - The script adds the customers directly to the database. It signs their access tokens with `JWT_ACCESS_SECRET`.
-- **The reason:** 200 logins from one IP address would hit the auth rate limit (10 each minute for each IP address) before the test starts.
+- **The reason:** 200 logins from one IP address would hit the login rate limit (10 each minute for each IP address) before the test starts.
 - **Only the setup does not use HTTP.** Each booking goes through the JWT guard, the role guard and the per-user rate limit.
 
 > **The script is a tool for development and staging only.** It does not run when `NODE_ENV=production`. It also does not run when the database host or the API host is not local. To override this, use `--force`.
@@ -474,8 +474,8 @@ A public sign-up always makes a `CUSTOMER`. Thus a person cannot sign up and the
 - `409` means sold out or a conflict. `410` means an expired hold. `422` means that a business rule stops the operation.
 - A refund for a booking that is not `PAID` gets `409`. This is a state conflict. The losing request of two refunds at the same time gets the same answer. A refund in the 48-hour window gets `422`.
 - The API uses `helmet`, a CORS allow-list and rate limits. The rate-limit counters are in Redis, thus the limits apply across all instances.
-- The default limit is for each user, or for each IP address if there is no user. If Redis is not available, the default limit lets requests through.
-- The auth endpoints have a stricter limit: 10 each minute for each IP address. If Redis is not available, this limit stops requests.
+- The default limit is for each endpoint and each user, or each IP address if there is no user. For example, a user can send 100 `POST /bookings` and also 100 `GET /bookings/me` in one minute. If Redis is not available, the default limit lets requests through.
+- Each auth endpoint (`register`, `login`, `refresh`) has a stricter limit: 10 each minute for each IP address. This limit always uses the IP address, also when the request has a token. If Redis is not available, this limit stops requests.
 - Set `TRUST_PROXY` to `true` only behind a proxy that you control. Clients must not be able to connect to the API around the proxy. For this reason, the compose stack binds all published ports to `127.0.0.1`.
 - The connection pool and the transaction timeouts are configurable. A long wait for a connection gets `503`. If a booking transaction has a deadlock or a serialization failure, the API tries it two more times, with a random delay.
 - The API stops gracefully. It has `/health/live` and `/health/ready`. The API and web Docker images do not run as root.
