@@ -9,3 +9,6 @@ allowBuilds:
   esbuild: false
   msgpackr-extract: false
   prisma: false
+overrides:
+  # GHSA-7589-6fvf-x4pw (ReDoS) in effect <=3.22.0, pulled in by @prisma/config.
+  effect: ^3.22.1
