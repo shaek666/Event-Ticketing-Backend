@@ -2,6 +2,12 @@
  * Concurrency proof: fires many simultaneous POST /bookings at a RUNNING API and checks that the
  * hall is never oversold and a limited promo code is never over-redeemed.
  *
+ * This is a DEV / STAGING HARNESS, not a client. It writes test users and PUBLISHED events straight
+ * into the database DATABASE_URL points at and mints access tokens with JWT_ACCESS_SECRET. It
+ * therefore refuses to run (exit 2) when NODE_ENV is production or when the host of DATABASE_URL or
+ * PROOF_API_URL is not local (localhost, 127.0.0.1, ::1, or the compose names postgres, api,
+ * host.docker.internal). `--force` overrides that refusal; use it only on a disposable staging stack.
+ *
  *   pnpm proof                                  # 200 requests, 100 seats, promo limited to 10 uses
  *   pnpm proof -- --requests 300 --seats 50 --promo-uses 5 --keep
  *
@@ -9,9 +15,11 @@
  * (read from backend/.env when present; they must match the API under test).
  *
  * Setup goes straight to the database: one organizer, N customers, a fresh PUBLISHED event per
- * test. Access tokens are signed with JWT_ACCESS_SECRET, exactly as the API signs them, so the
- * script never touches /auth/login and the per-IP auth rate limit stays untouched. The part under
- * test (every booking) is a real HTTP request to the API. Final state is read from the DB and from
+ * test. Access tokens are minted directly with JWT_ACCESS_SECRET (HS256, claims { sub, role }, the
+ * same shape TokensService.issue signs in src/auth/tokens.service.ts). That keeps the per-IP auth
+ * throttle (10/min, fail-closed) out of the measurement: logging in 200 customers from one IP would
+ * be rate limited long before the burst. The booking path itself is untouched: every booking is a
+ * real HTTP request through the JWT, role and per-user throttle guards of the running API. Final state is read from the DB and from
  * GET /events/:id. Proof data is deleted afterwards unless --keep is passed.
  *
  * Exit code 0 only when every invariant holds.
@@ -36,7 +44,21 @@ interface Options {
   seats: number;
   promoUses: number;
   keep: boolean;
+  force: boolean;
 }
+
+/** Hosts the harness may write to without --force: loopback and the docker compose service names. */
+const LOCAL_HOSTS = new Set([
+  'localhost',
+  '127.0.0.1',
+  '::1',
+  'postgres',
+  'api',
+  'host.docker.internal',
+]);
+const MAX_REQUESTS = 5000;
+const SOLD_OUT = 'Not enough tickets available';
+const PROMO_EXHAUSTED = 'Promo code usage limit reached';
 
 interface HttpResult {
   status: number;
@@ -76,6 +98,7 @@ function readOptions(): Options {
       seats: { type: 'string', default: '100' },
       'promo-uses': { type: 'string', default: '10' },
       keep: { type: 'boolean', default: false },
+      force: { type: 'boolean', default: false },
     },
     // `pnpm proof -- --requests 100` forwards a literal `--`; ignore it.
     args: process.argv.slice(2).filter((a) => a !== '--'),
@@ -86,11 +109,38 @@ function readOptions(): Options {
     seats: positiveInt('seats', values.seats),
     promoUses: positiveInt('promo-uses', values['promo-uses']),
     keep: values.keep,
+    force: values.force,
   };
+  if (opts.requests > MAX_REQUESTS) {
+    throw new Error(`--requests must be at most ${MAX_REQUESTS} (got ${opts.requests})`);
+  }
   if (opts.requests <= opts.seats || opts.requests <= opts.promoUses) {
     throw new Error('--requests must exceed --seats and --promo-uses, or nothing can be rejected');
   }
   return opts;
+}
+
+function hostOf(raw: string): string | undefined {
+  try {
+    return new URL(raw).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  } catch {
+    return undefined;
+  }
+}
+
+/** Reasons not to touch this target; empty when it is a local dev stack. */
+function refusalReasons(apiUrl: string, databaseUrl: string): string[] {
+  const reasons: string[] = [];
+  if (process.env.NODE_ENV === 'production') reasons.push('NODE_ENV is production');
+  for (const [name, raw] of [
+    ['DATABASE_URL', databaseUrl],
+    ['PROOF_API_URL', apiUrl],
+  ] as const) {
+    const host = hostOf(raw);
+    if (host === undefined) reasons.push(`${name} is not a valid URL`);
+    else if (!LOCAL_HOSTS.has(host)) reasons.push(`${name} host "${host}" is not local`);
+  }
+  return reasons;
 }
 
 function requireEnv(name: string): string {
@@ -166,16 +216,18 @@ async function burst(
   let maxInFlight = 0;
   const started = performance.now();
   const results = await Promise.all(
-    tokens.map((token) =>
-      send(agent, 'POST', url, token, payload, () => {
+    tokens.map((token) => {
+      let sent = false;
+      return send(agent, 'POST', url, token, payload, () => {
+        sent = true;
         inFlight += 1;
         maxInFlight = Math.max(maxInFlight, inFlight);
       })
         .catch((err: Error): HttpResult => ({ status: 0, body: { message: err.message } }))
         .finally(() => {
-          inFlight -= 1;
-        }),
-    ),
+          if (sent) inFlight -= 1; // only requests that were counted as on the wire
+        });
+    }),
   );
   return { results, wallMs: Math.round(performance.now() - started), maxInFlight };
 }
@@ -231,8 +283,19 @@ function printChecks(checks: Check[]): void {
 
 async function main(): Promise<void> {
   const opts = readOptions();
+  const databaseUrl = requireEnv('DATABASE_URL');
+  const reasons = refusalReasons(opts.apiUrl, databaseUrl);
+  if (reasons.length > 0 && !opts.force) {
+    console.error(`Refusing to run the concurrency proof: ${reasons.join('; ')}.`);
+    console.error(
+      `It writes test users and PUBLISHED events into the database. Allowed hosts: ${[...LOCAL_HOSTS].join(', ')}. Pass --force only for a disposable staging stack.`,
+    );
+    process.exitCode = 2;
+    return;
+  }
+  if (reasons.length > 0) console.warn(`--force: running despite: ${reasons.join('; ')}`);
   const prisma = new PrismaClient({
-    adapter: new PrismaPg({ connectionString: requireEnv('DATABASE_URL') }),
+    adapter: new PrismaPg({ connectionString: databaseUrl }),
   });
   const jwt = new JwtService({
     secret: requireEnv('JWT_ACCESS_SECRET'),
@@ -391,6 +454,10 @@ async function main(): Promise<void> {
           seats.created === expectedSeatWins && seats.conflict === opts.requests - expectedSeatWins,
       },
       {
+        name: `every 409 says "${SOLD_OUT}"`,
+        ok: (seats.conflictMessages.get(SOLD_OUT) ?? 0) === seats.conflict,
+      },
+      {
         name: `no 5xx / unexpected statuses (503=${seats.busy}, other=${seats.other})`,
         ok: seats.busy + seats.other === 0,
       },
@@ -430,6 +497,10 @@ async function main(): Promise<void> {
           promoTally.conflict === opts.requests - opts.promoUses,
       },
       {
+        name: `every 409 says "${PROMO_EXHAUSTED}"`,
+        ok: (promoTally.conflictMessages.get(PROMO_EXHAUSTED) ?? 0) === promoTally.conflict,
+      },
+      {
         name: `no 5xx / unexpected statuses (503=${promoTally.busy}, other=${promoTally.other})`,
         ok: promoTally.busy + promoTally.other === 0,
       },
@@ -453,15 +524,28 @@ async function main(): Promise<void> {
     process.exitCode = seatsOk && promoOk ? 0 : 1;
   } finally {
     agent.destroy();
-    if (!opts.keep && userIds.length > 0) {
-      // Bookings reference users and events without cascade; tiers and promos cascade with events.
-      await prisma.booking.deleteMany({ where: { eventId: { in: eventIds } } });
-      await prisma.event.deleteMany({ where: { id: { in: eventIds } } });
-      await prisma.user.deleteMany({ where: { id: { in: userIds } } });
-    } else if (opts.keep) {
-      console.log(`\n--keep: proof data left in place (events ${eventIds.join(', ')})`);
+    try {
+      if (!opts.keep && userIds.length > 0) {
+        // Its own try: a cleanup failure must not mask the run's original error.
+        try {
+          // Bookings reference users and events without cascade; tiers and promos cascade with events.
+          await prisma.booking.deleteMany({ where: { eventId: { in: eventIds } } });
+          await prisma.event.deleteMany({ where: { id: { in: eventIds } } });
+          await prisma.user.deleteMany({ where: { id: { in: userIds } } });
+        } catch (err) {
+          console.error(
+            `Cleanup failed, proof data left behind for run ${runId} (users proof-${runId}-*@example.com, events "Concurrency proof ${runId}: *"): ${(err as Error).message}`,
+          );
+          process.exitCode = 1;
+        }
+      } else if (opts.keep) {
+        console.log(
+          `\n--keep: proof data left in place (run ${runId}, events ${eventIds.join(', ')})`,
+        );
+      }
+    } finally {
+      await prisma.$disconnect();
     }
-    await prisma.$disconnect();
   }
 }
 
