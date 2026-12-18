@@ -164,7 +164,7 @@ You must have Node 24, pnpm 11 and Docker. To get pnpm, run `corepack enable` or
 
 | Email                                                 | Role                      | Permissions                                                                                                                  |
 | ----------------------------------------------------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `admin@demo.test`                                     | ADMIN                     | All operations. This includes new organizer accounts and the reports of all organizers                                       |
+| `admin@demo.test`                                     | ADMIN                     | All organizer operations on all events. Makes organizer accounts and sees the reports of all organizers. Cannot book tickets |
 | `org1@demo.test`                                      | ORGANIZER (Aurora Events) | Owns Winter Concert and Flash Sale Demo. Can edit events and tiers, make promo codes, cancel events and see the sales report |
 | `org2@demo.test`                                      | ORGANIZER (Lakeside Live) | Owns Tech Meetup and Comedy Night                                                                                            |
 | `alice@`, `bob@`, `carol@`, `dave@`, `erin@demo.test` | CUSTOMER                  | Can find events, hold seats, pay, cancel holds, ask for refunds and see My bookings                                          |
@@ -432,6 +432,8 @@ All amounts are integers in minor units. The code never uses floating-point numb
 - `netPaid = paid − refunded`
 - `net = netPaid − fee`
 
+The API calculates and rounds the fee for each tier. The fee of an event is the sum of its tier fees. Thus it can be different by one minor unit from the fee of the event total.
+
 Net is a subtraction, so the totals always agree. After a refund, the platform gives back its part of the fee in proportion to the refund.
 
 The report shows these values for each event and each tier: tickets sold, gross, refunded, fee, net, the remaining capacity and the active holds. The amounts fit in a PostgreSQL `int4`. A tier price has a maximum of 10,000,000 minor units, and the quantity has a maximum of 10.
@@ -461,7 +463,7 @@ The API can find reuse while it keeps the cancelled tokens. It keeps them for 7 
 
 - `CUSTOMER`: books, pays, cancels and gets refunds for their own bookings.
 - `ORGANIZER`: manages their own events, tiers and promo codes, and sees their own reports.
-- `ADMIN`: can do all operations, and makes organizer accounts.
+- `ADMIN`: can do all organizer operations on all events, and makes organizer accounts. An admin cannot book tickets. The booking endpoints are for customers only.
 
 A public sign-up always makes a `CUSTOMER`. Thus a person cannot sign up and then publish events. If a user tries to change an item that another user owns, the API sends `403`.
 
