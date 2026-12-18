@@ -19,8 +19,9 @@
  * same shape TokensService.issue signs in src/auth/tokens.service.ts). That keeps the per-IP auth
  * throttle (10/min, fail-closed) out of the measurement: logging in 200 customers from one IP would
  * be rate limited long before the burst. The booking path itself is untouched: every booking is a
- * real HTTP request through the JWT, role and per-user throttle guards of the running API. Final state is read from the DB and from
- * GET /events/:id. Proof data is deleted afterwards unless --keep is passed.
+ * real HTTP request through the JWT, role and per-user throttle guards of the running API. Final
+ * state is read from the DB and from GET /events/:id. Proof data is deleted afterwards unless
+ * --keep is passed.
  *
  * Exit code 0 only when every invariant holds.
  */
