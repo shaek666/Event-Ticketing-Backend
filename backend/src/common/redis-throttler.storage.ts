@@ -1,9 +1,10 @@
-import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import type { ThrottlerStorage } from '@nestjs/throttler';
 import { Redis } from 'ioredis';
 import { ENV, type Env } from '../config/env.js';
 
 export const THROTTLE_KEY_PREFIX = 'throttle:';
+const WARN_INTERVAL_MS = 30_000;
 
 type ThrottlerStorageRecord = Awaited<ReturnType<ThrottlerStorage['increment']>>;
 
@@ -38,11 +39,21 @@ return { hits, ttl, 0, 0 }
  */
 @Injectable()
 export class RedisThrottlerStorage implements ThrottlerStorage, OnModuleDestroy {
-  private readonly redis: Redis;
+  private readonly logger = new Logger(RedisThrottlerStorage.name);
+  private lastWarnAt = 0;
+  private redis: Redis;
 
   constructor(@Inject(ENV) env: Env) {
-    this.redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 2 });
-    this.redis.on('error', () => undefined);
+    this.redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 2, lazyConnect: true });
+    this.redis.on('error', (err: Error) => this.warn(`Redis client error: ${err.message}`));
+  }
+
+  /** At most one warning per interval so an outage does not flood the logs. */
+  private warn(message: string): void {
+    const now = Date.now();
+    if (now - this.lastWarnAt < WARN_INTERVAL_MS) return;
+    this.lastWarnAt = now;
+    this.logger.warn(message);
   }
 
   async increment(
@@ -53,15 +64,25 @@ export class RedisThrottlerStorage implements ThrottlerStorage, OnModuleDestroy 
     throttlerName: string,
   ): Promise<ThrottlerStorageRecord> {
     const hitKey = `${THROTTLE_KEY_PREFIX}${throttlerName}:${key}`;
-    const [hits, hitTtlMs, blocked, blockTtlMs] = (await this.redis.eval(
-      INCREMENT_SCRIPT,
-      2,
-      hitKey,
-      `${hitKey}:blocked`,
-      ttl,
-      limit,
-      blockDuration,
-    )) as [number, number, number, number];
+    let result: [number, number, number, number];
+    try {
+      result = (await this.redis.eval(
+        INCREMENT_SCRIPT,
+        2,
+        hitKey,
+        `${hitKey}:blocked`,
+        ttl,
+        limit,
+        blockDuration,
+      )) as [number, number, number, number];
+    } catch (err) {
+      // `auth` fails closed (credential protection); everything else fails open so a Redis outage
+      // does not take down browsing/booking.
+      if (throttlerName === 'auth') throw err;
+      this.warn(`Rate limiting unavailable, failing open: ${(err as Error).message}`);
+      return { totalHits: 0, timeToExpire: 0, isBlocked: false, timeToBlockExpire: 0 };
+    }
+    const [hits, hitTtlMs, blocked, blockTtlMs] = result;
     return {
       totalHits: hits,
       timeToExpire: Math.max(0, Math.ceil(hitTtlMs / 1000)),

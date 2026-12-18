@@ -5,6 +5,7 @@ import {
   InjectThrottlerStorage,
   ThrottlerGuard,
   type ThrottlerModuleOptions,
+  type ThrottlerRequest,
   type ThrottlerStorage,
 } from '@nestjs/throttler';
 import { Reflector } from '@nestjs/core';
@@ -12,7 +13,7 @@ import type { Request } from 'express';
 import type { AccessTokenPayload } from '../auth-user.js';
 
 /**
- * Rate-limits per authenticated user when a VALID access token is presented, else per client IP.
+ * Rate-limits the `default` throttler per authenticated user when a VALID access token is presented, else per client IP.
  * The token is verified here (signature + expiry), never trusted unverified, so a forged `sub`
  * cannot be used to dodge or poison another user's bucket; invalid tokens fall back to the IP.
  */
@@ -27,6 +28,21 @@ export class UserAwareThrottlerGuard extends ThrottlerGuard {
     super(options, storageService, reflector);
   }
 
+  /**
+   * The `auth` throttler (login/register/refresh) is ALWAYS keyed by IP. Keying it by user would let
+   * an attacker attach any valid access token (from throwaway accounts) to get a fresh bucket each.
+   */
+  protected override handleRequest(props: ThrottlerRequest): Promise<boolean> {
+    if (props.throttler.name === 'auth') {
+      return super.handleRequest({ ...props, getTracker: (req) => this.ipTracker(req as Request) });
+    }
+    return super.handleRequest(props);
+  }
+
+  private ipTracker(req: Request): string {
+    return `ip:${req.ip ?? 'unknown'}`;
+  }
+
   protected override async getTracker(req: Request): Promise<string> {
     const [scheme, token] = req.headers.authorization?.split(' ') ?? [];
     if (scheme === 'Bearer' && token) {
@@ -37,6 +53,6 @@ export class UserAwareThrottlerGuard extends ThrottlerGuard {
         // invalid or expired: treat as anonymous
       }
     }
-    return `ip:${req.ip ?? 'unknown'}`;
+    return this.ipTracker(req);
   }
 }

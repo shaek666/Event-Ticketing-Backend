@@ -56,30 +56,65 @@ describe('security (e2e)', () => {
     }
   });
 
-  it('does not throttle health endpoints', async () => {
-    for (let i = 0; i < 15; i++) {
-      await request(app.getHttpServer()).get('/api/v1/health/live').expect(200);
-    }
-  });
-
-  it('keys authenticated traffic by user, ignoring forged tokens', async () => {
-    const a = await registerAndLogin(app, prisma);
+  it('keys the auth throttler by IP even when each request carries a valid token from a different account', async () => {
+    const tokens: string[] = [];
+    for (let i = 0; i < 4; i++) tokens.push((await registerAndLogin(app, prisma)).accessToken);
+    await flushThrottle(); // registering consumed the register bucket; start login from zero
     for (let i = 0; i < 10; i++) {
       await request(app.getHttpServer())
-        .post('/api/v1/auth/refresh')
-        .set('Authorization', `Bearer ${a.accessToken}`)
+        .post('/api/v1/auth/login')
+        .set('Authorization', `Bearer ${tokens[i % tokens.length]}`)
+        .send({ email: 'nobody@example.com', password: 'wrong-password' })
         .expect(401);
     }
-    // same user over the limit; an anonymous caller (same IP) has its own ip bucket (also hit by register above)
     await request(app.getHttpServer())
-      .post('/api/v1/auth/refresh')
-      .set('Authorization', `Bearer ${a.accessToken}`)
+      .post('/api/v1/auth/login')
+      .set('Authorization', `Bearer ${tokens[10 % tokens.length]}`)
+      .send({ email: 'nobody@example.com', password: 'wrong-password' })
       .expect(429);
-    // forged token falls back to the IP bucket, which is untouched by the user-keyed requests
-    await request(app.getHttpServer())
-      .post('/api/v1/auth/refresh')
-      .set('Authorization', 'Bearer not.a.jwt')
-      .expect(401);
+  });
+
+  describe('with a low default limit', () => {
+    let low: INestApplication;
+    beforeAll(async () => {
+      process.env.THROTTLE_LIMIT = '3';
+      try {
+        ({ app: low } = await bootTestApp());
+      } finally {
+        process.env.THROTTLE_LIMIT = '100000';
+      }
+    });
+    afterAll(async () => {
+      await low.close();
+    });
+
+    it('does not throttle health while other routes are throttled', async () => {
+      const { accessToken } = await registerAndLogin(low, prisma);
+      for (let i = 0; i < 10; i++) {
+        await request(low.getHttpServer()).get('/api/v1/health/live').expect(200);
+      }
+      const me = () =>
+        request(low.getHttpServer())
+          .get('/api/v1/auth/me')
+          .set('Authorization', `Bearer ${accessToken}`);
+      for (let i = 0; i < 3; i++) await me().expect(200);
+      await me().expect(429);
+      await request(low.getHttpServer()).get('/api/v1/health/live').expect(200);
+    });
+
+    it('keys the default throttler per user', async () => {
+      const a = await registerAndLogin(low, prisma);
+      const b = await registerAndLogin(low, prisma);
+      const me = (token: string) =>
+        request(low.getHttpServer()).get('/api/v1/auth/me').set('Authorization', `Bearer ${token}`);
+      for (let i = 0; i < 3; i++) await me(a.accessToken).expect(200);
+      await me(a.accessToken).expect(429);
+      await me(b.accessToken).expect(200); // same IP, separate user bucket
+      await request(low.getHttpServer())
+        .get('/api/v1/auth/me')
+        .set('Authorization', 'Bearer forged.token.here')
+        .expect(401); // forged token is IP-keyed and not rejected by the throttler
+    });
   });
 
   it('serves Swagger JSON with bearer and cookie auth and the auth paths', async () => {
