@@ -12,6 +12,7 @@ import { EventsModule } from './events/events.module.js';
 import { ExpiryWorkerModule } from './expiry/expiry-worker.module.js';
 import { HealthModule } from './health/health.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
+import { ReportsModule } from './reports/reports.module.js';
 
 @Module({
   imports: [
@@ -43,6 +44,7 @@ import { PrismaModule } from './prisma/prisma.module.js';
     AuthModule,
     EventsModule,
     BookingsModule,
+    ReportsModule,
     ExpiryWorkerModule,
     HealthModule,
   ],
