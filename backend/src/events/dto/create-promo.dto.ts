@@ -47,11 +47,15 @@ export class CreatePromoDto {
   @IsEnum(DiscountType)
   discountType!: DiscountType;
 
-  @ApiProperty({ minimum: 1, description: 'PERCENT: 1-100. FIXED: amount in minor units (cents)' })
+  @ApiProperty({
+    minimum: 1,
+    maximum: 10_000_000,
+    description: 'PERCENT: 1-100. FIXED: amount in minor units (cents), at most 10,000,000',
+  })
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(1_000_000_000)
+  @Max(10_000_000)
   @PercentAtMost100()
   discountValue!: number;
 

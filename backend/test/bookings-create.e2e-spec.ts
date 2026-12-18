@@ -169,6 +169,14 @@ describe('POST /bookings (e2e)', () => {
     expect(res.body.message).toBe('Ticket tier not found');
   });
 
+  it('10 tickets at the maximum tier price fit the int4 total', async () => {
+    event = await createEvent(prisma, organizer.id, {
+      tiers: [{ name: 'VIP', priceCents: 10_000_000, capacity: 10 }],
+    });
+    const res = await book({ tierId: vip().id, quantity: 10 }).expect(201);
+    expect(res.body).toMatchObject({ unitPriceCents: 10_000_000, totalCents: 100_000_000 });
+  });
+
   it('organizer and admin -> 403; no token -> 401', async () => {
     const [admin] = await mintUsers(app, prisma, 1, Role.ADMIN);
     await book({ tierId: vip().id, quantity: 1 }, organizer.accessToken).expect(403);

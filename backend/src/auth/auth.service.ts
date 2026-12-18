@@ -1,5 +1,6 @@
 import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import argon2 from 'argon2';
+import { isUniqueViolation } from '../prisma/prisma-errors.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { LoginDto } from './dto/login.dto.js';
 import type { RegisterDto } from './dto/register.dto.js';
@@ -17,14 +18,6 @@ export interface AuthResult extends IssuedTokens {
 }
 
 const publicUserSelect = { id: true, email: true, name: true, role: true } as const;
-
-const isUniqueViolation = (err: unknown): boolean => {
-  const e = err as {
-    code?: string;
-    meta?: { driverAdapterError?: { cause?: { originalCode?: string } } };
-  };
-  return e?.code === 'P2002' || e?.meta?.driverAdapterError?.cause?.originalCode === '23505';
-};
 
 @Injectable()
 export class AuthService {

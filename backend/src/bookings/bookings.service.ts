@@ -53,7 +53,8 @@ export class BookingsService {
     const booking = await this.prisma.$transaction(async (tx) => {
       const now = new Date();
       await this.lockBookableEvent(tx, tierRef.eventId, now);
-      const tier = await tx.ticketTier.findUniqueOrThrow({ where: { id: dto.tierId } });
+      const tier = await tx.ticketTier.findUnique({ where: { id: dto.tierId } });
+      if (!tier) throw new NotFoundException('Ticket tier not found');
 
       let promo: PromoCode | null = null;
       if (dto.promoCode !== undefined) {

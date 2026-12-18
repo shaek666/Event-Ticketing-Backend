@@ -91,6 +91,8 @@ describe('events and tiers (e2e)', () => {
       await addTier(orgA, ev.id, { name: 'VIP', priceCents: 1, capacity: 5 }).expect(409);
       await addTier(orgA, ev.id, { name: 'X', priceCents: -1, capacity: 5 }).expect(400);
       await addTier(orgA, ev.id, { name: 'X', priceCents: 1, capacity: 0 }).expect(400);
+      await addTier(orgA, ev.id, { name: 'X', priceCents: 10_000_001, capacity: 5 }).expect(400);
+      await addTier(orgA, ev.id, { name: 'Max', priceCents: 10_000_000, capacity: 5 }).expect(201);
     });
 
     it('concurrent tier creation cannot exceed venue capacity', async () => {
@@ -125,6 +127,11 @@ describe('events and tiers (e2e)', () => {
       expect(ok.body).toMatchObject({ capacity: 8, available: 0 });
       await patch(31).expect(422); // 31 + 70 > 100
       await patch(30).expect(200);
+      await api()
+        .patch(`/api/v1/events/${ev.id}/tiers/${vip.id}`)
+        .set(auth(orgA))
+        .send({ priceCents: 10_000_001 })
+        .expect(400);
       await api()
         .patch(`/api/v1/events/${ev.id}/tiers/${vip.id}`)
         .set(auth(orgB))

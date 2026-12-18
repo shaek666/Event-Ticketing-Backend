@@ -14,6 +14,7 @@ import {
   type Event,
   type TicketTier,
 } from '../generated/prisma/client.js';
+import { isUniqueViolation } from '../prisma/prisma-errors.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { CreateEventDto } from './dto/create-event.dto.js';
 import type { CreateTierDto, UpdateTierDto } from './dto/create-tier.dto.js';
@@ -29,9 +30,6 @@ const withAvailable = (t: TicketTier): TierView => ({
   ...t,
   available: t.capacity - t.sold - t.reserved,
 });
-
-const isUniqueViolation = (e: unknown) =>
-  e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002';
 
 @Injectable()
 export class EventsService {

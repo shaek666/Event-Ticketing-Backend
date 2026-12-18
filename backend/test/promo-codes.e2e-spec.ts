@@ -69,6 +69,7 @@ describe('promo codes (e2e)', () => {
       await post(valid({ discountValue: 0 })).expect(400);
       await post(valid({ discountType: 'FIXED', discountValue: 1.5 })).expect(400);
       await post(valid({ discountType: 'FIXED', discountValue: -5 })).expect(400);
+      await post(valid({ discountType: 'FIXED', discountValue: 10_000_001 })).expect(400);
       await post(valid({ maxUses: 0 })).expect(400);
       await post(valid({ code: 'ab' })).expect(400);
       await post(valid({ code: 'x'.repeat(33) })).expect(400);

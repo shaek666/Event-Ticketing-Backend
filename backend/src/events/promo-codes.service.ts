@@ -6,19 +6,12 @@ import {
 } from '@nestjs/common';
 import type { AuthUser } from '../common/auth-user.js';
 import { EventStatus, Prisma, type PromoCode } from '../generated/prisma/client.js';
+import { isUniqueViolation } from '../prisma/prisma-errors.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { CreatePromoDto } from './dto/create-promo.dto.js';
 import { EventsService } from './events.service.js';
 
 export type PromoView = PromoCode & { remaining: number };
-
-const isUniqueViolation = (err: unknown): boolean => {
-  const e = err as {
-    code?: string;
-    meta?: { driverAdapterError?: { cause?: { originalCode?: string } } };
-  };
-  return e?.code === 'P2002' || e?.meta?.driverAdapterError?.cause?.originalCode === '23505';
-};
 
 const withRemaining = (p: PromoCode): PromoView => ({
   ...p,

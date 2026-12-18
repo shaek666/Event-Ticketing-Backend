@@ -90,6 +90,30 @@ describe('booking concurrency (e2e)', () => {
     expect(await prisma.booking.count({ where: { tierId } })).toBe(10);
   });
 
+  it('one customer double-submits 5 holds at once -> 1 hold, the unique index maps to 409', async () => {
+    const [organizer] = await mintUsers(app, prisma, 1, Role.ORGANIZER);
+    const event = await createEvent(prisma, organizer.id);
+    const tierId = event.tiers[0].id;
+    const [customer] = await mintUsers(app, prisma, 1);
+
+    const { responses, count } = await burst(Array(5).fill(customer.accessToken), {
+      tierId,
+      quantity: 2,
+    });
+
+    console.log(`[concurrency] same user: 201=${count(201)} 409=${count(409)}`);
+    expect(count(201)).toBe(1);
+    expect(count(409)).toBe(4);
+    expect(
+      responses
+        .filter((r) => r.status === 409)
+        .every((r) => r.body.message === 'You already have a pending booking for this event'),
+    ).toBe(true);
+    const tier = await prisma.ticketTier.findUniqueOrThrow({ where: { id: tierId } });
+    expect(tier.reserved).toBe(2);
+    expect(await prisma.booking.count({ where: { userId: customer.id } })).toBe(1);
+  });
+
   it(`${CUSTOMERS} customers race for a promo with maxUses 5 -> exactly 5 claims`, async () => {
     const [organizer] = await mintUsers(app, prisma, 1, Role.ORGANIZER);
     const event = await createEvent(prisma, organizer.id, {

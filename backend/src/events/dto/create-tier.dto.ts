@@ -9,11 +9,15 @@ export class CreateTierDto {
   @MaxLength(80)
   name!: string;
 
-  @ApiProperty({ minimum: 0, description: 'Price in minor units (cents)' })
+  @ApiProperty({
+    minimum: 0,
+    maximum: 10_000_000,
+    description: 'Price in minor units (cents); capped so 10 tickets fit an int4 total',
+  })
   @Type(() => Number)
   @IsInt()
   @Min(0)
-  @Max(1_000_000_000)
+  @Max(10_000_000)
   priceCents!: number;
 
   @ApiProperty({ minimum: 1, maximum: 100000 })
@@ -32,12 +36,12 @@ export class UpdateTierDto {
   @MaxLength(80)
   name?: string;
 
-  @ApiPropertyOptional({ minimum: 0 })
+  @ApiPropertyOptional({ minimum: 0, maximum: 10_000_000 })
   @ValidateIf((_, v) => v !== undefined)
   @Type(() => Number)
   @IsInt()
   @Min(0)
-  @Max(1_000_000_000)
+  @Max(10_000_000)
   priceCents?: number;
 
   @ApiPropertyOptional({
