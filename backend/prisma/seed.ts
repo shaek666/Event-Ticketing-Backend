@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import '../src/config/dotenv.js';
 import { PrismaPg } from '@prisma/adapter-pg';
 import argon2 from 'argon2';
 import { pathToFileURL } from 'node:url';

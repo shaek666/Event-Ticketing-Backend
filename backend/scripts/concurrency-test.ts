@@ -24,7 +24,7 @@
  *
  * Exit code 0 only when every invariant holds.
  */
-import 'dotenv/config';
+import '../src/config/dotenv.js';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaPg } from '@prisma/adapter-pg';
 import http from 'node:http';
