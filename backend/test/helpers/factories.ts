@@ -1,4 +1,4 @@
-import { EventStatus } from '../../src/generated/prisma/client.js';
+import { DiscountType, EventStatus } from '../../src/generated/prisma/client.js';
 import type { PrismaService } from '../../src/prisma/prisma.service.js';
 
 export interface TierSpec {
@@ -47,3 +47,33 @@ export const createPublishedEvent = (
   organizerId: string,
   opts: Omit<Parameters<typeof createEvent>[2], 'status'> = {},
 ) => createEvent(prisma, organizerId, { ...opts, status: EventStatus.PUBLISHED });
+
+/** Inserts a promo code straight into the DB. Defaults: PERCENT 10, maxUses 5, no tier/window. */
+export async function createPromo(
+  prisma: PrismaService,
+  eventId: string,
+  opts: {
+    code?: string;
+    tierId?: string | null;
+    discountType?: DiscountType;
+    discountValue?: number;
+    maxUses?: number;
+    usedCount?: number;
+    validFrom?: Date | null;
+    validUntil?: Date | null;
+  } = {},
+) {
+  return prisma.promoCode.create({
+    data: {
+      eventId,
+      code: (opts.code ?? 'SAVE10').toUpperCase(),
+      tierId: opts.tierId ?? null,
+      discountType: opts.discountType ?? DiscountType.PERCENT,
+      discountValue: opts.discountValue ?? 10,
+      maxUses: opts.maxUses ?? 5,
+      usedCount: opts.usedCount ?? 0,
+      validFrom: opts.validFrom ?? null,
+      validUntil: opts.validUntil ?? null,
+    },
+  });
+}
