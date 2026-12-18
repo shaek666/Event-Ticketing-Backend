@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsInt, IsString, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
 
 export class CreateTierDto {
   @ApiProperty({ example: 'VIP', minLength: 1, maxLength: 80 })
@@ -26,14 +26,14 @@ export class CreateTierDto {
 
 export class UpdateTierDto {
   @ApiPropertyOptional({ minLength: 1, maxLength: 80 })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsString()
   @MinLength(1)
   @MaxLength(80)
   name?: string;
 
   @ApiPropertyOptional({ minimum: 0 })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @Type(() => Number)
   @IsInt()
   @Min(0)
@@ -45,7 +45,7 @@ export class UpdateTierDto {
     maximum: 100000,
     description: 'Cannot go below sold + reserved',
   })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @Type(() => Number)
   @IsInt()
   @Min(1)

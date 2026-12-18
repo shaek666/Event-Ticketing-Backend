@@ -199,6 +199,26 @@ describe('events and tiers (e2e)', () => {
     });
   });
 
+  describe('null fields in PATCH bodies', () => {
+    it('are rejected with 400 for events and tiers', async () => {
+      const ev = await createEvent(prisma, orgA.user.id, { status: EventStatus.DRAFT });
+      const tier = ev.tiers[0];
+      const patchEvent = (b: object) =>
+        api().patch(`/api/v1/events/${ev.id}`).set(auth(orgA)).send(b);
+      const patchTier = (b: object) =>
+        api().patch(`/api/v1/events/${ev.id}/tiers/${tier.id}`).set(auth(orgA)).send(b);
+      for (const f of ['title', 'description', 'venue', 'venueCapacity', 'startsAt']) {
+        const res = await patchEvent({ [f]: null }).expect(400);
+        expect(res.body).toMatchObject({ statusCode: 400, error: 'Bad Request' });
+        expect(res.body.requestId).toBeDefined();
+      }
+      for (const f of ['name', 'priceCents', 'capacity']) {
+        await patchTier({ [f]: null }).expect(400);
+      }
+      await patchEvent({}).expect(200);
+    });
+  });
+
   describe('publish', () => {
     it('needs at least one tier (422), publishes once, second publish is 409', async () => {
       const ev = await createViaApi();
@@ -292,6 +312,7 @@ describe('events and tiers (e2e)', () => {
       await api().get('/api/v1/events?limit=101').expect(400);
       await api().get('/api/v1/events?limit=0').expect(400);
       await api().get('/api/v1/events?page=0').expect(400);
+      await api().get('/api/v1/events?page=100001').expect(400);
     });
   });
 
