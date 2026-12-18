@@ -1,0 +1,120 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Lint, typecheck, tests, proof, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: ticketing
+          POSTGRES_PASSWORD: ticketing
+          POSTGRES_DB: ticketing
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ticketing -d ticketing"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:8
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+
+    # Development database for migrate, seed, the running API and the proof.
+    # The e2e suite uses ticketing_test and Redis DB 1 from backend/.env.test.
+    env:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://ticketing:ticketing@localhost:5432/ticketing
+      REDIS_URL: redis://localhost:6379/0
+      JWT_ACCESS_SECRET: ci-only-secret-0123456789abcdefghijklmnop
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Version comes from "packageManager" in package.json.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      # Clean install from the lockfile. Runs `prisma generate` (backend postinstall).
+      - run: pnpm install --frozen-lockfile
+
+      # Reports only: a new upstream advisory should not fail an unrelated change. The findings
+      # still show in the step log and the job summary marks the step.
+      - name: Audit production dependencies
+        continue-on-error: true
+        run: pnpm audit --prod --audit-level high
+
+      - run: pnpm lint
+      - run: pnpm typecheck
+
+      - name: Unit tests (backend)
+        run: pnpm test
+
+      - name: Frontend tests
+        run: pnpm --filter frontend test
+
+      - name: Create the e2e database
+        run: psql postgresql://ticketing:ticketing@localhost:5432/ticketing -c 'CREATE DATABASE ticketing_test'
+
+      - name: Migrate and seed the development database
+        run: |
+          pnpm db:migrate
+          pnpm db:seed
+
+      # Jest globalSetup applies migrations to ticketing_test first.
+      - name: E2E tests (real Postgres and Redis)
+        run: pnpm test:e2e
+
+      - name: Build
+        run: pnpm build
+
+      - name: Concurrency proof against the built API
+        run: |
+          (cd backend && node dist/src/main.js > ../api.log 2>&1 &)
+          ready=false
+          for _ in $(seq 1 30); do
+            if curl -fs http://localhost:3000/api/v1/health/ready > /dev/null; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" != true ]; then
+            echo "API was not ready after 30 s"
+            cat api.log
+            exit 1
+          fi
+          pnpm proof
+
+      - name: API log
+        if: failure()
+        run: cat api.log || true
+
+  docker:
+    name: Docker images
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the full compose profile
+        run: docker compose --profile full --profile seed build
