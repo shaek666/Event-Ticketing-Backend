@@ -176,6 +176,70 @@ describe('hold expiry (e2e)', () => {
     ).toBe(30);
   });
 
+  it('a broken hold is skipped and logged while the rest of the sweep goes on, and the sweep ends', async () => {
+    const promo = await createPromo(prisma, event.id, { code: 'SAVE10', maxUses: 3 });
+    const broken = await hold(customer.accessToken, {
+      tierId: vipOf(event).id,
+      quantity: 2,
+      promoCode: 'SAVE10',
+    });
+    const [other] = await mintUsers(app, prisma, 1);
+    const healthy = await hold(other.accessToken, { tierId: regularOf(event).id, quantity: 3 });
+    await expireNow(prisma, [broken.id, healthy.id]);
+    await prisma.ticketTier.update({ where: { id: vipOf(event).id }, data: { reserved: 0 } });
+
+    expect(await sweeper.sweep()).toBe(1);
+
+    expect(await bookingRow(healthy.id)).toMatchObject({ status: BookingStatus.EXPIRED });
+    expect(await tierRow(regularOf(event).id)).toMatchObject({ reserved: 0 });
+    expect(await bookingRow(broken.id)).toMatchObject({ status: BookingStatus.PENDING });
+    expect(await tierRow(vipOf(event).id)).toMatchObject({ reserved: 0 });
+    expect(await prisma.promoCode.findUniqueOrThrow({ where: { id: promo.id } })).toMatchObject({
+      usedCount: 1,
+    });
+  });
+
+  it('sweeping while customers book with the same promo and tier never deadlocks into a 5xx', async () => {
+    const big = await createEvent(prisma, organizer.id, {
+      venueCapacity: 200,
+      tiers: [{ name: 'GA', priceCents: 1000, capacity: 200 }],
+    });
+    const tierId = big.tiers[0].id;
+    const promo = await createPromo(prisma, big.id, { code: 'RACE', maxUses: 200 });
+
+    const oldCustomers = await mintUsers(app, prisma, 20);
+    const old = await Promise.all(
+      oldCustomers.map((c) => hold(c.accessToken, { tierId, quantity: 1, promoCode: 'RACE' })),
+    );
+    await expireNow(
+      prisma,
+      old.map((h) => h.id),
+    );
+
+    const newCustomers = await mintUsers(app, prisma, 20);
+    const [swept, ...responses] = await Promise.all([
+      sweeper.sweep(),
+      ...newCustomers.map((c) =>
+        request(app.getHttpServer())
+          .post('/api/v1/bookings')
+          .set('Authorization', `Bearer ${c.accessToken}`)
+          .send({ tierId, quantity: 1, promoCode: 'RACE' }),
+      ),
+    ]);
+    const statuses = (responses as request.Response[]).map((r) => r.status);
+    console.log(
+      `[expiry] sweep vs bookings: swept=${String(swept)} statuses=${statuses.join(',')}`,
+    );
+
+    expect(statuses.filter((st) => st >= 500)).toEqual([]);
+    expect(statuses.filter((st) => st === 201)).toHaveLength(20);
+    expect(swept).toBe(20);
+    expect(await tierRow(tierId)).toMatchObject({ reserved: 20, sold: 0 });
+    expect(await prisma.promoCode.findUniqueOrThrow({ where: { id: promo.id } })).toMatchObject({
+      usedCount: 20,
+    });
+  });
+
   it('an expired but unswept hold does not block booking the same event again', async () => {
     const promo = await createPromo(prisma, event.id, { code: 'SAVE10', maxUses: 1 });
     const old = await hold(customer.accessToken, {

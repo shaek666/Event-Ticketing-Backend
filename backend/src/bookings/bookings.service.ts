@@ -4,6 +4,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import type { AuthUser } from '../common/auth-user.js';
@@ -12,7 +13,7 @@ import { applyDiscount } from '../domain/money.js';
 import { PromoCodesService } from '../events/promo-codes.service.js';
 import { ExpiryQueue } from '../expiry/expiry.queue.js';
 import { BookingStatus, EventStatus, Prisma, type PromoCode } from '../generated/prisma/client.js';
-import { isUniqueViolation } from '../prisma/prisma-errors.js';
+import { isRetryableTxError, isTxTimeout, isUniqueViolation } from '../prisma/prisma-errors.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { BookingReleaseService } from './booking-release.service.js';
 import { toBookingView, type BookingView } from './booking.view.js';
@@ -20,6 +21,9 @@ import type { CreateBookingDto } from './dto/create-booking.dto.js';
 import { InventoryRepository } from './inventory.repository.js';
 
 const DUPLICATE_HOLD = 'You already have a pending booking for this event';
+const BUSY = 'Booking is busy, please retry';
+/** Extra attempts after a deadlock or serialization failure. */
+const TX_RETRIES = 2;
 
 @Injectable()
 export class BookingsService {
@@ -56,45 +60,47 @@ export class BookingsService {
       await this.releases.release(pending.id, BookingStatus.EXPIRED, { requireExpired: true });
     }
 
-    const booking = await this.prisma.$transaction(async (tx) => {
-      const now = new Date();
-      await this.lockBookableEvent(tx, tierRef.eventId, now);
-      const tier = await tx.ticketTier.findUnique({ where: { id: dto.tierId } });
-      if (!tier) throw new NotFoundException('Ticket tier not found');
+    const booking = await this.withTxRetry(() =>
+      this.prisma.$transaction(async (tx) => {
+        const now = new Date();
+        await this.lockBookableEvent(tx, tierRef.eventId, now);
+        const tier = await tx.ticketTier.findUnique({ where: { id: dto.tierId } });
+        if (!tier) throw new NotFoundException('Ticket tier not found');
 
-      let promo: PromoCode | null = null;
-      if (dto.promoCode !== undefined) {
-        promo = await this.promos.findApplicable(tier.eventId, dto.promoCode, tier.id, now, tx);
-        if (!(await this.inventory.claimPromo(tx, promo.id))) {
-          throw new ConflictException('Promo code usage limit reached');
+        let promo: PromoCode | null = null;
+        if (dto.promoCode !== undefined) {
+          promo = await this.promos.findApplicable(tier.eventId, dto.promoCode, tier.id, now, tx);
+          if (!(await this.inventory.claimPromo(tx, promo.id))) {
+            throw new ConflictException('Promo code usage limit reached');
+          }
         }
-      }
-      if (!(await this.inventory.reserveSeats(tx, tier.id, dto.quantity))) {
-        throw new ConflictException('Not enough tickets available');
-      }
+        if (!(await this.inventory.reserveSeats(tx, tier.id, dto.quantity))) {
+          throw new ConflictException('Not enough tickets available');
+        }
 
-      const { discountCents, totalCents } = applyDiscount(tier.priceCents * dto.quantity, promo);
-      try {
-        return await tx.booking.create({
-          data: {
-            userId: user.id,
-            eventId: tier.eventId,
-            tierId: tier.id,
-            promoCodeId: promo?.id ?? null,
-            quantity: dto.quantity,
-            unitPriceCents: tier.priceCents,
-            discountCents,
-            totalCents,
-            status: BookingStatus.PENDING,
-            expiresAt: new Date(now.getTime() + holdTtlMs(this.env)),
-          },
-          include: { promoCode: { select: { code: true } } },
-        });
-      } catch (err) {
-        if (isUniqueViolation(err)) throw new ConflictException(DUPLICATE_HOLD);
-        throw err;
-      }
-    });
+        const { discountCents, totalCents } = applyDiscount(tier.priceCents * dto.quantity, promo);
+        try {
+          return await tx.booking.create({
+            data: {
+              userId: user.id,
+              eventId: tier.eventId,
+              tierId: tier.id,
+              promoCodeId: promo?.id ?? null,
+              quantity: dto.quantity,
+              unitPriceCents: tier.priceCents,
+              discountCents,
+              totalCents,
+              status: BookingStatus.PENDING,
+              expiresAt: new Date(now.getTime() + holdTtlMs(this.env)),
+            },
+            include: { promoCode: { select: { code: true } } },
+          });
+        } catch (err) {
+          if (isUniqueViolation(err)) throw new ConflictException(DUPLICATE_HOLD);
+          throw err;
+        }
+      }),
+    );
 
     try {
       await this.expiry.schedule(booking.id, booking.expiresAt);
@@ -105,6 +111,29 @@ export class BookingsService {
       );
     }
     return toBookingView(booking);
+  }
+
+  /**
+   * Re-runs a transaction Postgres aborted as a deadlock victim or for a serialization failure
+   * (a short jittered pause first), and maps exhausted retries or a transaction timeout to 503.
+   */
+  private async withTxRetry<T>(run: () => Promise<T>): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await run();
+      } catch (err) {
+        if (isRetryableTxError(err) && attempt < TX_RETRIES) {
+          this.logger.warn(`Booking transaction aborted (attempt ${attempt + 1}), retrying`);
+          await new Promise((r) => setTimeout(r, 20 + Math.random() * 60));
+          continue;
+        }
+        if (isRetryableTxError(err) || isTxTimeout(err)) {
+          this.logger.warn(`Booking transaction gave up: ${(err as Error).message}`);
+          throw new ServiceUnavailableException(BUSY);
+        }
+        throw err;
+      }
+    }
   }
 
   /**

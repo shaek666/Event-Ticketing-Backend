@@ -1,5 +1,5 @@
 import { InjectQueue } from '@nestjs/bullmq';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import type { Queue } from 'bullmq';
 
 export const EXPIRY_QUEUE = 'booking-expiry';
@@ -16,7 +16,12 @@ export interface ExpireJobData {
  */
 @Injectable()
 export class ExpiryQueue {
-  constructor(@InjectQueue(EXPIRY_QUEUE) private readonly queue: Queue<ExpireJobData>) {}
+  private readonly logger = new Logger(ExpiryQueue.name);
+
+  constructor(@InjectQueue(EXPIRY_QUEUE) private readonly queue: Queue<ExpireJobData>) {
+    // Without a listener, connection errors surface as unhandled 'error' events.
+    this.queue.on('error', (err) => this.logger.error(`Expiry queue error: ${err.message}`));
+  }
 
   async schedule(bookingId: string, at: Date): Promise<void> {
     await this.queue.add(

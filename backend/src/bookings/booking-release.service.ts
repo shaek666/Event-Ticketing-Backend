@@ -49,17 +49,18 @@ export class BookingReleaseService {
       where: { id: bookingId },
       select: { tierId: true, quantity: true, promoCodeId: true },
     });
-    if (!(await this.inventory.releaseSeats(tx, booking.tierId, booking.quantity))) {
-      this.logger.error(
-        `Booking ${bookingId}: tier ${booking.tierId} has fewer than ${booking.quantity} reserved seats; release rolled back`,
-      );
-      throw new InternalServerErrorException('Inventory counters are inconsistent');
-    }
+    // Global lock order is event -> promo -> tier (same as booking create), so the two never deadlock.
     if (booking.promoCodeId && !(await this.inventory.releasePromo(tx, booking.promoCodeId))) {
       this.logger.error(
         `Booking ${bookingId}: promo ${booking.promoCodeId} has no use to give back; release rolled back`,
       );
       throw new InternalServerErrorException('Promo counters are inconsistent');
+    }
+    if (!(await this.inventory.releaseSeats(tx, booking.tierId, booking.quantity))) {
+      this.logger.error(
+        `Booking ${bookingId}: tier ${booking.tierId} has fewer than ${booking.quantity} reserved seats; release rolled back`,
+      );
+      throw new InternalServerErrorException('Inventory counters are inconsistent');
     }
     return true;
   }
