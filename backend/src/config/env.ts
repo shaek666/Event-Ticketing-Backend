@@ -18,6 +18,10 @@ const envSchema = z.object({
   JWT_ACCESS_TTL: z.coerce.number().int().positive().default(900),
   REFRESH_TTL_DAYS: z.coerce.number().int().positive().default(7),
   HOLD_TTL_MINUTES: z.coerce.number().int().positive().default(10),
+  /** Test-only: hold lifetime in seconds, ignored unless NODE_ENV is test. */
+  HOLD_TTL_SECONDS_OVERRIDE: z.coerce.number().int().positive().optional(),
+  EXPIRY_WORKER_ENABLED: booleanString.default(true),
+  SWEEPER_ENABLED: booleanString.default(true),
   PLATFORM_FEE_BPS: z.coerce.number().int().min(0).max(10000).default(1000),
   CURRENCY: z.string().min(1).default('BDT'),
   CORS_ORIGINS: csv.default(() => ['http://localhost:5173']),
@@ -41,4 +45,12 @@ export function loadEnv(raw: NodeJS.ProcessEnv): Env {
     throw new Error(`Invalid environment configuration: ${problems}`);
   }
   return result.data;
+}
+
+/** How long an unpaid hold keeps its seats. */
+export function holdTtlMs(env: Env): number {
+  if (env.NODE_ENV === 'test' && env.HOLD_TTL_SECONDS_OVERRIDE !== undefined) {
+    return env.HOLD_TTL_SECONDS_OVERRIDE * 1000;
+  }
+  return env.HOLD_TTL_MINUTES * 60_000;
 }

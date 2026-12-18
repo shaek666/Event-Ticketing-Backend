@@ -7,13 +7,14 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import type { AuthUser } from '../common/auth-user.js';
-import { ENV, type Env } from '../config/env.js';
+import { ENV, holdTtlMs, type Env } from '../config/env.js';
 import { applyDiscount } from '../domain/money.js';
 import { PromoCodesService } from '../events/promo-codes.service.js';
 import { ExpiryQueue } from '../expiry/expiry.queue.js';
 import { BookingStatus, EventStatus, Prisma, type PromoCode } from '../generated/prisma/client.js';
 import { isUniqueViolation } from '../prisma/prisma-errors.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { BookingReleaseService } from './booking-release.service.js';
 import { toBookingView, type BookingView } from './booking.view.js';
 import type { CreateBookingDto } from './dto/create-booking.dto.js';
 import { InventoryRepository } from './inventory.repository.js';
@@ -29,6 +30,7 @@ export class BookingsService {
     private readonly inventory: InventoryRepository,
     private readonly promos: PromoCodesService,
     private readonly expiry: ExpiryQueue,
+    private readonly releases: BookingReleaseService,
     @Inject(ENV) private readonly env: Env,
   ) {}
 
@@ -44,11 +46,15 @@ export class BookingsService {
     if (!tierRef) throw new NotFoundException('Ticket tier not found');
 
     // Fast path only: the partial unique index is the real guard when two requests race.
+    // The caller's own hold that expired but was not swept yet is released here, not a 409.
     const pending = await this.prisma.booking.findFirst({
       where: { userId: user.id, eventId: tierRef.eventId, status: BookingStatus.PENDING },
-      select: { id: true },
+      select: { id: true, expiresAt: true },
     });
-    if (pending) throw new ConflictException(DUPLICATE_HOLD);
+    if (pending) {
+      if (pending.expiresAt > new Date()) throw new ConflictException(DUPLICATE_HOLD);
+      await this.releases.release(pending.id, BookingStatus.EXPIRED, { requireExpired: true });
+    }
 
     const booking = await this.prisma.$transaction(async (tx) => {
       const now = new Date();
@@ -80,7 +86,7 @@ export class BookingsService {
             discountCents,
             totalCents,
             status: BookingStatus.PENDING,
-            expiresAt: new Date(now.getTime() + this.env.HOLD_TTL_MINUTES * 60_000),
+            expiresAt: new Date(now.getTime() + holdTtlMs(this.env)),
           },
           include: { promoCode: { select: { code: true } } },
         });

@@ -1,4 +1,4 @@
-import { loadEnv } from './env.js';
+import { holdTtlMs, loadEnv } from './env.js';
 
 const valid = {
   DATABASE_URL: 'postgresql://u:p@localhost:5432/db',
@@ -35,5 +35,27 @@ describe('loadEnv', () => {
     expect(env.HOLD_TTL_MINUTES).toBe(15);
     expect(env.TRUST_PROXY).toBe(true);
     expect(loadEnv({ ...valid, TRUST_PROXY: 'false' }).TRUST_PROXY).toBe(false);
+  });
+
+  it('enables the expiry worker and sweeper by default and parses their flags', () => {
+    const env = loadEnv(valid);
+    expect(env.EXPIRY_WORKER_ENABLED).toBe(true);
+    expect(env.SWEEPER_ENABLED).toBe(true);
+    const off = loadEnv({ ...valid, EXPIRY_WORKER_ENABLED: 'false', SWEEPER_ENABLED: 'false' });
+    expect(off.EXPIRY_WORKER_ENABLED).toBe(false);
+    expect(off.SWEEPER_ENABLED).toBe(false);
+  });
+});
+
+describe('holdTtlMs', () => {
+  it('uses HOLD_TTL_MINUTES', () => {
+    expect(holdTtlMs(loadEnv({ ...valid, HOLD_TTL_MINUTES: '15' }))).toBe(15 * 60_000);
+  });
+
+  it('honours HOLD_TTL_SECONDS_OVERRIDE only when NODE_ENV is test', () => {
+    const override = { ...valid, HOLD_TTL_SECONDS_OVERRIDE: '1' };
+    expect(holdTtlMs(loadEnv({ ...override, NODE_ENV: 'test' }))).toBe(1000);
+    expect(holdTtlMs(loadEnv({ ...override, NODE_ENV: 'production' }))).toBe(10 * 60_000);
+    expect(holdTtlMs(loadEnv({ ...override, NODE_ENV: 'development' }))).toBe(10 * 60_000);
   });
 });
