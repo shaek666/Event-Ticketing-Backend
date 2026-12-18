@@ -196,4 +196,64 @@ describe('pay (e2e)', () => {
     expect(res.body.payment.amountCents).toBe(0);
     expect(res.body.booking.status).toBe('PAID');
   });
+
+  it('same key twice while the booking row is locked: both 200, one payment', async () => {
+    const b = await hold(customer);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const lockTaken = new Promise<void>((r) => (locked = r));
+    const holder = prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM bookings WHERE id = ${b.id}::uuid FOR UPDATE`;
+        locked();
+        await gate;
+      },
+      { timeout: 30_000 },
+    );
+    await lockTaken;
+    const inflight = [
+      pay(customer, b.id, 'locked-key-123').then((r) => r),
+      pay(customer, b.id, 'locked-key-123').then((r) => r),
+    ];
+    await new Promise((r) => setTimeout(r, 500));
+    release();
+    await holder;
+    const results = await Promise.all(inflight);
+    expect(results.map((r) => r.status)).toEqual([200, 200]);
+    expect(results[0]!.body.payment.id).toBe(results[1]!.body.payment.id);
+    expect(await prisma.payment.count()).toBe(1);
+    const tier = await tierRow(vip().id);
+    expect(tier.sold).toBe(2);
+    expect(tier.reserved).toBe(0);
+  });
+
+  it('the same key used at once on two different bookings: one 200, one 409, loser stays PENDING', async () => {
+    const event2 = await createEvent(prisma, organizer.id);
+    const b1 = await hold(customer, 1);
+    const b2 = (
+      await request(app.getHttpServer())
+        .post('/api/v1/bookings')
+        .set('Authorization', `Bearer ${customer.accessToken}`)
+        .send({ tierId: event2.tiers[0]!.id, quantity: 1 })
+        .expect(201)
+    ).body as { id: string };
+
+    const results = await Promise.all([
+      pay(customer, b1.id, 'shared-key-999'),
+      pay(customer, b2.id, 'shared-key-999'),
+    ]);
+    const statuses = results.map((r) => r.status).sort();
+    expect(statuses).toEqual([200, 409]);
+    const loser = results.find((r) => r.status === 409)!;
+    expect(loser.body.message).toBe('Idempotency-Key already used for another booking');
+    expect(await prisma.payment.count()).toBe(1);
+
+    const loserId = results[0]!.status === 409 ? b1.id : b2.id;
+    const loserRow = await prisma.booking.findUniqueOrThrow({ where: { id: loserId } });
+    expect(loserRow.status).toBe(BookingStatus.PENDING);
+    const loserTier = await tierRow(loserRow.tierId);
+    expect(loserTier.reserved).toBe(1);
+    expect(loserTier.sold).toBe(0);
+  });
 });

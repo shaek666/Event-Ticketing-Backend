@@ -52,6 +52,7 @@ describe('POST /bookings (e2e)', () => {
       discountCents: 0,
       totalCents: 30000,
       expiresAt: expect.any(String),
+      refundCents: 0,
     });
     const expiresAt = new Date(res.body.expiresAt).getTime();
     expect(expiresAt).toBeGreaterThanOrEqual(before + 10 * 60_000 - 1000);

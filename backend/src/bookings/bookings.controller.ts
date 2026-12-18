@@ -1,4 +1,14 @@
-import { Body, Controller, Headers, HttpCode, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+} from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -17,9 +27,10 @@ import type { AuthUser } from '../common/auth-user.js';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 import { Role } from '../generated/prisma/client.js';
-import { BookingView } from './booking.view.js';
+import { BookingDetailView, BookingPage, BookingView, RefundQuoteView } from './booking.view.js';
 import { BookingsService, PayResult } from './bookings.service.js';
 import { CreateBookingDto } from './dto/create-booking.dto.js';
+import { ListBookingsQuery } from './dto/list-bookings.query.dto.js';
 
 @ApiTags('bookings')
 @ApiBearerAuth()
@@ -75,5 +86,67 @@ export class BookingsController {
     @Headers('idempotency-key') key: string | undefined,
   ): Promise<PayResult> {
     return this.bookings.pay(user, id, key);
+  }
+
+  @Post(':id/cancel')
+  @HttpCode(200)
+  @Roles(Role.CUSTOMER)
+  @ApiOperation({ summary: 'Cancel a PENDING hold; seats and promo use are given back' })
+  @ApiOkResponse({ type: BookingView })
+  @ApiNotFoundResponse({ description: 'Booking not found (or not yours)' })
+  @ApiConflictResponse({ description: 'Only pending bookings can be cancelled' })
+  cancel(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<BookingView> {
+    return this.bookings.cancel(user, id);
+  }
+
+  @Get('me')
+  @Roles(Role.CUSTOMER)
+  @ApiOperation({ summary: 'My bookings, newest first, with event and tier details' })
+  @ApiOkResponse({ type: BookingPage })
+  listMine(@CurrentUser() user: AuthUser, @Query() q: ListBookingsQuery): Promise<BookingPage> {
+    return this.bookings.listMine(user, q);
+  }
+
+  @Get(':id/refund-quote')
+  @Roles(Role.CUSTOMER)
+  @ApiOperation({
+    summary: 'What a refund would be right now: 100% over 7 days out, 50% down to 48 h, then 0',
+  })
+  @ApiOkResponse({ type: RefundQuoteView })
+  @ApiNotFoundResponse({ description: 'Booking not found (or not yours)' })
+  refundQuote(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<RefundQuoteView> {
+    return this.bookings.refundQuote(user, id);
+  }
+
+  @Post(':id/refund')
+  @HttpCode(200)
+  @Roles(Role.CUSTOMER)
+  @ApiOperation({ summary: 'Refund a PAID booking per the refund policy (seats go back on sale)' })
+  @ApiOkResponse({ type: BookingView })
+  @ApiNotFoundResponse({ description: 'Booking not found (or not yours)' })
+  @ApiConflictResponse({ description: 'Booking is not refundable (not paid, or already refunded)' })
+  @ApiUnprocessableEntityResponse({ description: 'Not refundable within 48 hours of the event' })
+  refund(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<BookingView> {
+    return this.bookings.refund(user, id);
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'One booking: the owner or an ADMIN' })
+  @ApiOkResponse({ type: BookingDetailView })
+  @ApiNotFoundResponse({ description: 'Booking not found (or not yours)' })
+  getOne(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<BookingDetailView> {
+    return this.bookings.getOne(user, id);
   }
 }
