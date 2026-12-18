@@ -1,6 +1,9 @@
 import {
+  BadRequestException,
   ConflictException,
+  GoneException,
   Inject,
+  InternalServerErrorException,
   Injectable,
   Logger,
   NotFoundException,
@@ -12,7 +15,13 @@ import { ENV, holdTtlMs, type Env } from '../config/env.js';
 import { applyDiscount } from '../domain/money.js';
 import { PromoCodesService } from '../events/promo-codes.service.js';
 import { ExpiryQueue } from '../expiry/expiry.queue.js';
-import { BookingStatus, EventStatus, Prisma, type PromoCode } from '../generated/prisma/client.js';
+import {
+  BookingStatus,
+  EventStatus,
+  Prisma,
+  type Payment,
+  type PromoCode,
+} from '../generated/prisma/client.js';
 import { isRetryableTxError, isTxTimeout, isUniqueViolation } from '../prisma/prisma-errors.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { BookingReleaseService } from './booking-release.service.js';
@@ -22,8 +31,25 @@ import { InventoryRepository } from './inventory.repository.js';
 
 const DUPLICATE_HOLD = 'You already have a pending booking for this event';
 const BUSY = 'Booking is busy, please retry';
+const KEY_REUSED = 'Idempotency-Key already used for another booking';
+const ALREADY_PAID = 'Booking already paid';
+const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{8,128}$/;
+
+export interface PaymentView {
+  id: string;
+  amountCents: number;
+  createdAt: Date;
+}
+export interface PayResult {
+  booking: BookingView;
+  payment: PaymentView;
+}
 /** Extra attempts after a deadlock or serialization failure. */
 const TX_RETRIES = 2;
+
+function toPaymentView(p: Payment): PaymentView {
+  return { id: p.id, amountCents: p.amountCents, createdAt: p.createdAt };
+}
 
 @Injectable()
 export class BookingsService {
@@ -114,6 +140,125 @@ export class BookingsService {
   }
 
   /**
+   * Mock payment. Idempotent per (user, Idempotency-Key): replaying a key returns the original
+   * result. The conditional PENDING -> PAID update is the guard against double payment and
+   * against paying an expired hold; the event row is locked FOR SHARE first (event -> tier order).
+   */
+  async pay(user: AuthUser, bookingId: string, key: string | undefined): Promise<PayResult> {
+    if (key === undefined || !IDEMPOTENCY_KEY.test(key)) {
+      throw new BadRequestException(
+        'Idempotency-Key header is required (8-128 characters: letters, digits, _ or -)',
+      );
+    }
+    const replay = await this.findReplay(user.id, key, bookingId);
+    if (replay) return replay;
+
+    let result: PayResult;
+    try {
+      result = await this.withTxRetry(() =>
+        this.prisma.$transaction((tx) => this.payInTx(tx, user, bookingId, key)),
+      );
+    } catch (err) {
+      // A concurrent request with the same key won the race (unique violation, or the booking
+      // is already PAID by it): answer with its payment. A different key stays a 409.
+      const raced =
+        isUniqueViolation(err) ||
+        (err instanceof ConflictException && err.message === ALREADY_PAID);
+      const winner = raced ? await this.findReplay(user.id, key, bookingId) : null;
+      if (winner) return winner;
+      if (isUniqueViolation(err)) throw new ConflictException(ALREADY_PAID);
+      throw err;
+    }
+
+    try {
+      await this.expiry.cancel(bookingId);
+    } catch (err) {
+      this.logger.warn(
+        `Could not cancel expiry job for booking ${bookingId}: ${(err as Error).message}`,
+      );
+    }
+    return result;
+  }
+
+  private async findReplay(
+    userId: string,
+    key: string,
+    bookingId: string,
+  ): Promise<PayResult | null> {
+    const payment = await this.prisma.payment.findUnique({
+      where: { userId_idempotencyKey: { userId, idempotencyKey: key } },
+      include: { booking: { include: { promoCode: { select: { code: true } } } } },
+    });
+    if (!payment) return null;
+    if (payment.bookingId !== bookingId) throw new ConflictException(KEY_REUSED);
+    return { booking: toBookingView(payment.booking), payment: toPaymentView(payment) };
+  }
+
+  private async payInTx(
+    tx: Prisma.TransactionClient,
+    user: AuthUser,
+    bookingId: string,
+    key: string,
+  ): Promise<PayResult> {
+    const ref = await tx.booking.findFirst({
+      where: { id: bookingId, userId: user.id },
+      select: { eventId: true, tierId: true, quantity: true, totalCents: true },
+    });
+    if (!ref) throw new NotFoundException('Booking not found');
+
+    const rows = await tx.$queryRaw<{ status: EventStatus }[]>`
+      SELECT status FROM events WHERE id = ${ref.eventId}::uuid FOR SHARE`;
+    if (rows[0]?.status !== EventStatus.PUBLISHED) {
+      throw new UnprocessableEntityException('Event is no longer available');
+    }
+
+    const now = new Date();
+    const { count } = await tx.booking.updateMany({
+      where: {
+        id: bookingId,
+        userId: user.id,
+        status: BookingStatus.PENDING,
+        expiresAt: { gt: now },
+      },
+      data: { status: BookingStatus.PAID, paidAt: now },
+    });
+    if (count === 0) {
+      const current = await tx.booking.findFirst({
+        where: { id: bookingId, userId: user.id },
+        select: { status: true },
+      });
+      if (!current) throw new NotFoundException('Booking not found');
+      switch (current.status) {
+        case BookingStatus.PAID:
+          throw new ConflictException(ALREADY_PAID);
+        case BookingStatus.PENDING:
+        case BookingStatus.EXPIRED:
+          throw new GoneException('Reservation expired');
+        default:
+          throw new ConflictException('Booking is not payable');
+      }
+    }
+
+    if (!(await this.inventory.commitSeats(tx, ref.tierId, ref.quantity))) {
+      this.logger.error(`Inventory invariant broken paying booking ${bookingId}`);
+      throw new InternalServerErrorException('Inventory is inconsistent');
+    }
+    const payment = await tx.payment.create({
+      data: {
+        bookingId,
+        userId: user.id,
+        amountCents: ref.totalCents,
+        idempotencyKey: key,
+      },
+    });
+    const booking = await tx.booking.findUniqueOrThrow({
+      where: { id: bookingId },
+      include: { promoCode: { select: { code: true } } },
+    });
+    return { booking: toBookingView(booking), payment: toPaymentView(payment) };
+  }
+
+  /**
    * Re-runs a transaction Postgres aborted as a deadlock victim or for a serialization failure
    * (a short jittered pause first), and maps exhausted retries or a transaction timeout to 503.
    */
@@ -123,12 +268,12 @@ export class BookingsService {
         return await run();
       } catch (err) {
         if (isRetryableTxError(err) && attempt < TX_RETRIES) {
-          this.logger.warn(`Booking transaction aborted (attempt ${attempt + 1}), retrying`);
+          this.logger.warn(`Transaction aborted (attempt ${attempt + 1}), retrying`);
           await new Promise((r) => setTimeout(r, 20 + Math.random() * 60));
           continue;
         }
         if (isRetryableTxError(err) || isTxTimeout(err)) {
-          this.logger.warn(`Booking transaction gave up: ${(err as Error).message}`);
+          this.logger.warn(`Transaction gave up: ${(err as Error).message}`);
           throw new ServiceUnavailableException(BUSY);
         }
         throw err;

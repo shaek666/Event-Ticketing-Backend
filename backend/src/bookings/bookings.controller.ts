@@ -1,10 +1,14 @@
-import { Body, Controller, Post } from '@nestjs/common';
+import { Body, Controller, Headers, HttpCode, Param, ParseUUIDPipe, Post } from '@nestjs/common';
 import {
+  ApiBadRequestResponse,
   ApiBearerAuth,
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
+  ApiGoneResponse,
+  ApiHeader,
   ApiNotFoundResponse,
+  ApiOkResponse,
   ApiOperation,
   ApiTags,
   ApiUnprocessableEntityResponse,
@@ -14,7 +18,7 @@ import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 import { Role } from '../generated/prisma/client.js';
 import { BookingView } from './booking.view.js';
-import { BookingsService } from './bookings.service.js';
+import { BookingsService, PayResult } from './bookings.service.js';
 import { CreateBookingDto } from './dto/create-booking.dto.js';
 
 @ApiTags('bookings')
@@ -40,5 +44,36 @@ export class BookingsController {
   })
   create(@CurrentUser() user: AuthUser, @Body() dto: CreateBookingDto): Promise<BookingView> {
     return this.bookings.create(user, dto);
+  }
+
+  @Post(':id/pay')
+  @HttpCode(200)
+  @Roles(Role.CUSTOMER)
+  @ApiOperation({
+    summary: 'Pay for a PENDING hold (mock payment). Idempotent per user and Idempotency-Key',
+  })
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: true,
+    description:
+      '8-128 characters: letters, digits, _ or -. Replaying a key returns the first result.',
+  })
+  @ApiOkResponse({
+    description: 'Booking is PAID: { booking, payment: { id, amountCents, createdAt } }',
+  })
+  @ApiBadRequestResponse({ description: 'Missing or malformed Idempotency-Key, or invalid id' })
+  @ApiNotFoundResponse({ description: 'Booking not found (or not yours)' })
+  @ApiConflictResponse({
+    description:
+      'Booking already paid with another key, not payable, or key used for another booking',
+  })
+  @ApiGoneResponse({ description: 'Reservation expired' })
+  @ApiUnprocessableEntityResponse({ description: 'Event is no longer available' })
+  pay(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Headers('idempotency-key') key: string | undefined,
+  ): Promise<PayResult> {
+    return this.bookings.pay(user, id, key);
   }
 }
