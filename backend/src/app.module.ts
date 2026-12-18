@@ -1,0 +1,26 @@
+import { Module } from '@nestjs/common';
+import { LoggerModule } from 'nestjs-pino';
+import { resolveRequestId } from './common/request-id.middleware.js';
+import { ConfigModule } from './config/config.module.js';
+import { ENV, type Env } from './config/env.js';
+import { HealthModule } from './health/health.module.js';
+
+@Module({
+  imports: [
+    ConfigModule,
+    LoggerModule.forRootAsync({
+      inject: [ENV],
+      useFactory: (env: Env) => ({
+        pinoHttp: {
+          level: env.NODE_ENV === 'test' ? 'silent' : 'info',
+          genReqId: (req) =>
+            (req.id as string | undefined) ?? resolveRequestId(req.headers['x-request-id']),
+          redact: ['req.headers.authorization', 'req.headers.cookie'],
+          autoLogging: { ignore: (req) => req.url?.includes('/health/') ?? false },
+        },
+      }),
+    }),
+    HealthModule,
+  ],
+})
+export class AppModule {}
