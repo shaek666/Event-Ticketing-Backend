@@ -80,11 +80,11 @@ export class EventCancellationService {
     }
     await tx.event.update({ where: { id: eventId }, data: { status: EventStatus.CANCELLED } });
 
-    const pending = await tx.booking.findMany({
-      where: { eventId, status: BookingStatus.PENDING },
-      select: { id: true },
-      orderBy: { id: 'asc' },
-    });
+    // Hold every booking lock before any promo/tier lock, so no releaser can wait on us while holding a booking.
+    const pending = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM bookings
+      WHERE event_id = ${eventId}::uuid AND status = 'PENDING'
+      ORDER BY id FOR UPDATE`;
     const cancelledHoldIds: string[] = [];
     for (const { id } of pending) {
       if (await this.releases.releaseInTx(tx, id, BookingStatus.CANCELLED)) {

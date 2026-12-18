@@ -240,10 +240,64 @@ describe('organizer cancels an event (e2e)', () => {
         await prisma.booking.count({ where: { eventId: event.id, status: BookingStatus.PAID } }),
       ).toBe(0);
       expect(await tierRow(vip().id)).toMatchObject({ sold: 0, reserved: 0 });
-      // Visible in the run log: how the race split this time.
-      console.log(
-        `race +${cancelDelayMs}ms: ${paidOk} pay(s) won before cancel, ${5 - paidOk} rejected`,
-      );
     },
   );
+
+  /** Waits until `n` backends of this database are blocked on a lock. */
+  async function waitForLockWaiters(n: number) {
+    for (let i = 0; i < 100; i++) {
+      const [row] = await prisma.$queryRaw<{ waiting: number }[]>`
+        SELECT count(*)::int AS waiting FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+      if (row!.waiting >= n) return;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error(`timed out waiting for ${n} lock waiter(s)`);
+  }
+
+  it('no deadlock with a customer cancel of a hold the event cancel has not reached yet', async () => {
+    const [c1, c2] = customers as [Minted, Minted];
+    const promo = await createPromo(prisma, event.id, { code: 'SAVE10', maxUses: 5 });
+    const b1 = await hold(c1, vip().id, 1, 'SAVE10');
+    const b2 = await hold(c2, vip().id, 1, 'SAVE10');
+
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const lockTaken = new Promise<void>((r) => (locked = r));
+    const holder = prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM ticket_tiers WHERE id = ${vip().id}::uuid FOR UPDATE`;
+        locked();
+        await gate;
+      },
+      { timeout: 30_000 },
+    );
+    let eventCancel!: Promise<request.Response>;
+    let customerCancel!: Promise<request.Response>;
+    try {
+      await lockTaken;
+      // The event cancel goes first and parks on the tier while holding B1 and the promo row.
+      eventCancel = cancelEvent(organizer).then();
+      await waitForLockWaiters(1);
+      // The customer cancel locks B2, then waits for the promo row the event cancel holds.
+      customerCancel = api('post', `/bookings/${b2.id}/cancel`, c2).then();
+      await waitForLockWaiters(2);
+    } finally {
+      release();
+      await holder;
+    }
+
+    const [ev, cc] = await Promise.all([eventCancel, customerCancel]);
+    expect(ev.status).toBe(200);
+    expect([200, 409]).toContain(cc.status);
+    expect(ev.body.cancelledHolds + (cc.status === 200 ? 1 : 0)).toBe(2);
+    for (const id of [b1.id, b2.id]) {
+      expect((await bookingRow(id)).status).toBe(BookingStatus.CANCELLED);
+    }
+    expect(await tierRow(vip().id)).toMatchObject({ sold: 0, reserved: 0 });
+    expect((await prisma.promoCode.findUniqueOrThrow({ where: { id: promo.id } })).usedCount).toBe(
+      0,
+    );
+  });
 });
