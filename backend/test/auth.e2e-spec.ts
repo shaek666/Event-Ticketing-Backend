@@ -157,8 +157,9 @@ describe('auth (e2e)', () => {
         api().post('/api/v1/events').set('Authorization', `Bearer ${token}`).send({});
       await api().post('/api/v1/events').send({}).expect(401);
       await post(customer.accessToken).expect(403);
-      await post(organizer.accessToken).expect(501);
-      await post(admin.accessToken).expect(501);
+      // Past the role guard: an empty body is a validation error, not 401/403.
+      await post(organizer.accessToken).expect(400);
+      await post(admin.accessToken).expect(400);
     });
   });
 });

@@ -13,7 +13,10 @@ import { IS_PUBLIC_KEY } from '../decorators/public.decorator.js';
 
 const ROLES = new Set<string>(Object.values(Role));
 
-/** Global guard: every route needs a valid access token unless marked @Public(). */
+/**
+ * Global guard: every route needs a valid access token unless marked @Public().
+ * On @Public routes a valid bearer token still populates `req.user` (optional auth).
+ */
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
   constructor(
@@ -26,11 +29,13 @@ export class JwtAuthGuard implements CanActivate {
       context.getHandler(),
       context.getClass(),
     ]);
-    if (isPublic) return true;
 
     const req = context.switchToHttp().getRequest<Request & { user?: AuthUser }>();
     const [scheme, token] = req.headers.authorization?.split(' ') ?? [];
-    if (scheme !== 'Bearer' || !token) throw new UnauthorizedException('Missing bearer token');
+    if (scheme !== 'Bearer' || !token) {
+      if (isPublic) return true;
+      throw new UnauthorizedException('Missing bearer token');
+    }
 
     try {
       const payload = await this.jwt.verifyAsync<AccessTokenPayload>(token);
@@ -38,6 +43,8 @@ export class JwtAuthGuard implements CanActivate {
         throw new Error('bad claims');
       req.user = { id: payload.sub, role: payload.role };
     } catch {
+      // Public routes treat a bad token as anonymous (optional auth); protected routes reject it.
+      if (isPublic) return true;
       throw new UnauthorizedException('Invalid or expired token');
     }
     return true;
