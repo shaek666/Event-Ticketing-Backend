@@ -18,16 +18,15 @@ export function calculateRefund(paidCents: number, eventStart: Date, now: Date):
   assertValidDate(eventStart, 'eventStart');
   assertValidDate(now, 'now');
 
-  // Negative once the event has started, which falls through to 0%.
   const msUntilStart = eventStart.getTime() - now.getTime();
 
   let percent: RefundQuote['percent'];
   if (msUntilStart > REFUND_WINDOWS.FULL_REFUND_MIN_MS) {
-    percent = 100; // more than 7 days out
+    percent = 100;
   } else if (msUntilStart >= REFUND_WINDOWS.HALF_REFUND_MIN_MS) {
-    percent = 50; // 7 days down to 48 hours, both inclusive
+    percent = 50;
   } else {
-    percent = 0; // under 48 hours, or already started
+    percent = 0;
   }
 
   // Floor so the refund can never exceed what was paid (50% of 999 -> 499).
