@@ -47,6 +47,31 @@ describe('loadEnv', () => {
   });
 });
 
+describe('database pool and transaction settings', () => {
+  it('defaults to a 10-connection pool, 5 s maxWait and 10 s timeout', () => {
+    const env = loadEnv(valid);
+    expect(env.DB_POOL_MAX).toBe(10);
+    expect(env.DB_TX_MAX_WAIT_MS).toBe(5000);
+    expect(env.DB_TX_TIMEOUT_MS).toBe(10_000);
+  });
+
+  it('coerces overrides and rejects a pool size outside 1-100', () => {
+    const env = loadEnv({
+      ...valid,
+      DB_POOL_MAX: '20',
+      DB_TX_MAX_WAIT_MS: '8000',
+      DB_TX_TIMEOUT_MS: '15000',
+    });
+    expect(env.DB_POOL_MAX).toBe(20);
+    expect(env.DB_TX_MAX_WAIT_MS).toBe(8000);
+    expect(env.DB_TX_TIMEOUT_MS).toBe(15_000);
+    expect(() => loadEnv({ ...valid, DB_POOL_MAX: '0' })).toThrow(/DB_POOL_MAX/);
+    expect(() => loadEnv({ ...valid, DB_POOL_MAX: '101' })).toThrow(/DB_POOL_MAX/);
+    expect(() => loadEnv({ ...valid, DB_POOL_MAX: '2.5' })).toThrow(/DB_POOL_MAX/);
+    expect(() => loadEnv({ ...valid, DB_TX_MAX_WAIT_MS: '0' })).toThrow(/DB_TX_MAX_WAIT_MS/);
+  });
+});
+
 describe('holdTtlMs', () => {
   it('uses HOLD_TTL_MINUTES', () => {
     expect(holdTtlMs(loadEnv({ ...valid, HOLD_TTL_MINUTES: '15' }))).toBe(15 * 60_000);

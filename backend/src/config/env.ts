@@ -28,6 +28,12 @@ const envSchema = z.object({
   THROTTLE_TTL_MS: z.coerce.number().int().positive().default(60_000),
   THROTTLE_LIMIT: z.coerce.number().int().positive().default(100),
   TRUST_PROXY: booleanString.default(false),
+  /** Max Postgres connections in the API's pool (node-postgres `max`). */
+  DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
+  /** How long an interactive transaction may wait for a pooled connection before failing (P2028). */
+  DB_TX_MAX_WAIT_MS: z.coerce.number().int().positive().default(5000),
+  /** How long an interactive transaction may run before Prisma rolls it back. */
+  DB_TX_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
 });
 
 export type Env = z.infer<typeof envSchema>;

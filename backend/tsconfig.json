@@ -19,5 +19,5 @@
     "outDir": "./dist",
     "rootDir": "."
   },
-  "include": ["src", "test", "prisma", "*.ts"]
+  "include": ["src", "test", "prisma", "scripts", "*.ts"]
 }

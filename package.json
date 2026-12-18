@@ -12,6 +12,7 @@
     "test:e2e": "pnpm --filter backend test:e2e",
     "db:migrate": "pnpm --filter backend db:migrate",
     "db:seed": "pnpm --filter backend db:seed",
+    "proof": "pnpm --filter backend proof",
     "lint": "pnpm -r lint",
     "typecheck": "pnpm -r typecheck"
   }
