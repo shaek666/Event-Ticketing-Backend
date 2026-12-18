@@ -47,6 +47,32 @@ describe('loadEnv', () => {
   });
 });
 
+describe('production hardening', () => {
+  const placeholder = 'change-me-to-a-random-string-of-at-least-32-chars';
+
+  it('rejects the .env.example placeholder secret in production', () => {
+    expect(() =>
+      loadEnv({ ...valid, NODE_ENV: 'production', JWT_ACCESS_SECRET: placeholder }),
+    ).toThrow(/JWT_ACCESS_SECRET: is the .env.example placeholder/);
+    expect(() =>
+      loadEnv({ ...valid, NODE_ENV: 'production', JWT_ACCESS_SECRET: placeholder.toUpperCase() }),
+    ).toThrow(/JWT_ACCESS_SECRET/);
+  });
+
+  it('accepts the placeholder outside production and a real secret in production', () => {
+    expect(loadEnv({ ...valid, JWT_ACCESS_SECRET: placeholder }).JWT_ACCESS_SECRET).toBe(
+      placeholder,
+    );
+    expect(loadEnv({ ...valid, NODE_ENV: 'production' }).NODE_ENV).toBe('production');
+  });
+
+  it('rejects PORT 0 and out-of-range ports', () => {
+    expect(() => loadEnv({ ...valid, PORT: '0' })).toThrow(/PORT/);
+    expect(() => loadEnv({ ...valid, PORT: '65536' })).toThrow(/PORT/);
+    expect(loadEnv({ ...valid, PORT: '1' }).PORT).toBe(1);
+  });
+});
+
 describe('database pool and transaction settings', () => {
   it('defaults to a 10-connection pool, 5 s maxWait and 10 s timeout', () => {
     const env = loadEnv(valid);
