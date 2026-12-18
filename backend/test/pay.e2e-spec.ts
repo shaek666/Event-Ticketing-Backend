@@ -211,14 +211,19 @@ describe('pay (e2e)', () => {
       },
       { timeout: 30_000 },
     );
-    await lockTaken;
-    const inflight = [
-      pay(customer, b.id, 'locked-key-123').then((r) => r),
-      pay(customer, b.id, 'locked-key-123').then((r) => r),
-    ];
-    await new Promise((r) => setTimeout(r, 500));
-    release();
-    await holder;
+    let inflight: Promise<request.Response>[];
+    try {
+      await lockTaken;
+      inflight = [
+        pay(customer, b.id, 'locked-key-123').then((r) => r),
+        pay(customer, b.id, 'locked-key-123').then((r) => r),
+      ];
+      await new Promise((r) => setTimeout(r, 500));
+    } finally {
+      // Always free the row, or a failure here would leave it locked until the 30 s timeout.
+      release();
+      await holder;
+    }
     const results = await Promise.all(inflight);
     expect(results.map((r) => r.status)).toEqual([200, 200]);
     expect(results[0]!.body.payment.id).toBe(results[1]!.body.payment.id);

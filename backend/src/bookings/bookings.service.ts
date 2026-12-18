@@ -7,7 +7,6 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import type { AuthUser } from '../common/auth-user.js';
@@ -24,8 +23,9 @@ import {
   type Payment,
   type PromoCode,
 } from '../generated/prisma/client.js';
-import { isRetryableTxError, isTxTimeout, isUniqueViolation } from '../prisma/prisma-errors.js';
+import { isUniqueViolation } from '../prisma/prisma-errors.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { withTxRetry } from '../prisma/tx-retry.js';
 import { BookingReleaseService } from './booking-release.service.js';
 import {
   toBookingDetailView,
@@ -62,8 +62,6 @@ const DETAIL_INCLUDE = {
   event: { select: { id: true, title: true, startsAt: true, venue: true } },
   tier: { select: { id: true, name: true } },
 } satisfies Prisma.BookingInclude;
-/** Extra attempts after a deadlock or serialization failure. */
-const TX_RETRIES = 2;
 
 function toPaymentView(p: Payment): PaymentView {
   return { id: p.id, amountCents: p.amountCents, createdAt: p.createdAt };
@@ -401,27 +399,8 @@ export class BookingsService {
     return toBookingDetailView(row);
   }
 
-  /**
-   * Re-runs a transaction Postgres aborted as a deadlock victim or for a serialization failure
-   * (a short jittered pause first), and maps exhausted retries or a transaction timeout to 503.
-   */
-  private async withTxRetry<T>(run: () => Promise<T>): Promise<T> {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return await run();
-      } catch (err) {
-        if (isRetryableTxError(err) && attempt < TX_RETRIES) {
-          this.logger.warn(`Transaction aborted (attempt ${attempt + 1}), retrying`);
-          await new Promise((r) => setTimeout(r, 20 + Math.random() * 60));
-          continue;
-        }
-        if (isRetryableTxError(err) || isTxTimeout(err)) {
-          this.logger.warn(`Transaction gave up: ${(err as Error).message}`);
-          throw new ServiceUnavailableException(BUSY);
-        }
-        throw err;
-      }
-    }
+  private withTxRetry<T>(run: () => Promise<T>): Promise<T> {
+    return withTxRetry(run, this.logger, BUSY);
   }
 
   /**
