@@ -53,8 +53,10 @@ docker compose --profile seed run --rm seed      # demo accounts and events (saf
 - App: http://localhost:8080 (nginx serves the frontend and proxies `/api` to the API)
 - API: http://localhost:3000/api/v1, Swagger UI: http://localhost:8080/api/docs (also on :3000)
 - Health: `/api/v1/health/live` (process) and `/api/v1/health/ready` (Postgres and Redis)
+- Every published port (8080, 3000, 5432, 6379) is bound to `127.0.0.1` only, so nothing is reachable from the LAN.
+- The browser flow is verified in Chromium.
 
-No `.env` is needed. The `migrate` one-shot runs `prisma migrate deploy` and the API starts only after it succeeds. The API runs with `NODE_ENV=production` behind nginx (`TRUST_PROXY=true`). Its JWT secret comes from `COMPOSE_JWT_ACCESS_SECRET`, which has a fixed local default so the stack starts without editing anything. Set your own value for anything other than a local demo. If a `.env` exists, the API also reads tunables such as `HOLD_TTL_MINUTES` from it.
+No `.env` is needed. The `migrate` one-shot runs `prisma migrate deploy` and the API starts only after it succeeds. The API runs with `NODE_ENV=production` behind nginx (`TRUST_PROXY=true`), and with `COOKIE_SECURE=false` because the demo is plain http on localhost; behind TLS, set it to `true`. Its JWT secret comes from `COMPOSE_JWT_ACCESS_SECRET`, which has a fixed local default so the stack starts without editing anything; `JWT_ACCESS_SECRET` from `.env` is ignored by the compose stack. Set your own value for anything other than a local demo. If a `.env` exists, the API also reads tunables such as `HOLD_TTL_MINUTES` from it.
 
 Stop with `docker compose --profile full down`. Add `-v` to also delete the database. That is the way to reset the demo: seeded event dates are fixed when the seed first runs, so on an old volume the demo events eventually move into the past.
 
@@ -76,27 +78,28 @@ The init script that creates `ticketing_test` only runs on an empty data volume.
 
 ### Environment variables (`.env.example`)
 
-| Variable                | Default                    | Purpose                                                                                                                               |
-| ----------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `NODE_ENV`              | `development`              | `development`, `test` or `production`. In production the refresh cookie is `Secure` and the `change-me` placeholder secret is refused |
-| `PORT`                  | `3000`                     | API port                                                                                                                              |
-| `DATABASE_URL`          | local compose Postgres     | Postgres connection string                                                                                                            |
-| `REDIS_URL`             | `redis://localhost:6379/0` | BullMQ queue and rate-limit counters                                                                                                  |
-| `JWT_ACCESS_SECRET`     | placeholder                | HMAC secret for access tokens, at least 32 characters                                                                                 |
-| `JWT_ACCESS_TTL`        | `900`                      | Access token lifetime, seconds                                                                                                        |
-| `REFRESH_TTL_DAYS`      | `7`                        | Refresh token lifetime, days                                                                                                          |
-| `HOLD_TTL_MINUTES`      | `10`                       | How long an unpaid booking holds its seats                                                                                            |
-| `EXPIRY_WORKER_ENABLED` | `true`                     | Run the BullMQ worker that expires holds on time                                                                                      |
-| `SWEEPER_ENABLED`       | `true`                     | Run the every-minute sweeper that catches holds a job missed                                                                          |
-| `PLATFORM_FEE_BPS`      | `1000`                     | Platform fee in basis points (1000 = 10%)                                                                                             |
-| `CURRENCY`              | `BDT`                      | Currency code; all amounts are integer minor units                                                                                    |
-| `CORS_ORIGINS`          | `http://localhost:5173`    | Comma-separated allowed browser origins                                                                                               |
-| `THROTTLE_TTL_MS`       | `60000`                    | Rate-limit window                                                                                                                     |
-| `THROTTLE_LIMIT`        | `100`                      | Requests per window per user (per IP when anonymous). Auth endpoints have their own limit of 10/min per IP                            |
-| `TRUST_PROXY`           | `false`                    | Set to `true` only behind a trusted proxy, so per-IP limits see the client address                                                    |
-| `DB_POOL_MAX`           | `10`                       | Postgres connections per API instance (1-100)                                                                                         |
-| `DB_TX_MAX_WAIT_MS`     | `5000`                     | Wait for a pooled connection before the request gets `503`                                                                            |
-| `DB_TX_TIMEOUT_MS`      | `10000`                    | Longest a transaction may run before it is rolled back                                                                                |
+| Variable                | Default                    | Purpose                                                                                                                                        |
+| ----------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`              | `development`              | `development`, `test` or `production`. In production the refresh cookie defaults to `Secure` and the `change-me` placeholder secret is refused |
+| `PORT`                  | `3000`                     | API port                                                                                                                                       |
+| `DATABASE_URL`          | local compose Postgres     | Postgres connection string                                                                                                                     |
+| `REDIS_URL`             | `redis://localhost:6379/0` | BullMQ queue and rate-limit counters                                                                                                           |
+| `JWT_ACCESS_SECRET`     | placeholder                | HMAC secret for access tokens, at least 32 characters                                                                                          |
+| `JWT_ACCESS_TTL`        | `900`                      | Access token lifetime, seconds                                                                                                                 |
+| `REFRESH_TTL_DAYS`      | `7`                        | Refresh token lifetime, days                                                                                                                   |
+| `HOLD_TTL_MINUTES`      | `10`                       | How long an unpaid booking holds its seats                                                                                                     |
+| `EXPIRY_WORKER_ENABLED` | `true`                     | Run the BullMQ worker that expires holds on time                                                                                               |
+| `SWEEPER_ENABLED`       | `true`                     | Run the every-minute sweeper that catches holds a job missed                                                                                   |
+| `PLATFORM_FEE_BPS`      | `1000`                     | Platform fee in basis points (1000 = 10%)                                                                                                      |
+| `CURRENCY`              | `BDT`                      | Currency code; all amounts are integer minor units                                                                                             |
+| `CORS_ORIGINS`          | `http://localhost:5173`    | Comma-separated allowed browser origins                                                                                                        |
+| `THROTTLE_TTL_MS`       | `60000`                    | Rate-limit window                                                                                                                              |
+| `THROTTLE_LIMIT`        | `100`                      | Requests per window per user (per IP when anonymous). Auth endpoints have their own limit of 10/min per IP                                     |
+| `TRUST_PROXY`           | `false`                    | Set to `true` only behind a trusted proxy, so per-IP limits see the client address                                                             |
+| `COOKIE_SECURE`         | `true` in production       | `Secure` flag on the refresh cookie. The compose demo sets `false`, since it serves plain http on localhost                                    |
+| `DB_POOL_MAX`           | `10`                       | Postgres connections per API instance (1-100)                                                                                                  |
+| `DB_TX_MAX_WAIT_MS`     | `5000`                     | Wait for a pooled connection before the request gets `503`                                                                                     |
+| `DB_TX_TIMEOUT_MS`      | `10000`                    | Longest a transaction may run before it is rolled back                                                                                         |
 
 `POSTGRES_PORT`, `REDIS_PORT`, `POSTGRES_USER` and `POSTGRES_PASSWORD` override the compose defaults. `API_PORT`, `WEB_PORT` and `COMPOSE_JWT_ACCESS_SECRET` apply only to the `full` profile.
 
@@ -199,7 +202,7 @@ WHERE id = $tierId AND sold + reserved + $qty <= capacity
 
 Postgres locks the row for the update and re-evaluates the `WHERE` clause against the latest committed version. Two requests for the last seat cannot both match. Zero rows updated means sold out, and the API answers `409`. Nothing is read first and written later, there is no application lock, and it stays correct with any number of API instances. Promo uses work the same way (`WHERE used_count < max_uses`). `CHECK (sold + reserved <= capacity)` and `CHECK (used_count <= max_uses)` are a second layer in case a future change gets the first one wrong.
 
-**The same test without the guard.** To check that the test can fail, `reserveSeats` and `claimPromo` were temporarily replaced with the obvious read-then-write version (`SELECT` the counters, check in JavaScript, `UPDATE ... SET reserved = <value read + qty>`). This code was never committed. Result, exit code 1:
+**The same test without the guard.** To check that the test can fail, `reserveSeats` and `claimPromo` were temporarily replaced with the obvious read-then-write version (`SELECT` the counters, check in JavaScript, `UPDATE ... SET reserved = <value read + qty>`). This code was never committed. Result (excerpt), exit code 1:
 
 ```
 Seats test: one tier, capacity 100
@@ -236,7 +239,7 @@ pnpm --filter frontend test      # frontend (Vitest + Testing Library)
 pnpm lint && pnpm typecheck
 ```
 
-Last full run: backend unit 6 suites / 39 tests, backend e2e 16 suites / 175 tests, frontend 4 files / 28 tests, all passing. CI (`.github/workflows/ci.yml`) runs all of these against `postgres:17` and `redis:8` service containers, plus a production dependency audit, migrate, seed, build, `pnpm proof` against the built API, and a build of the Docker images.
+Last full run: backend unit 6 suites / 42 tests, backend e2e 16 suites / 175 tests, frontend 4 files / 28 tests, all passing. CI (`.github/workflows/ci.yml`) runs all of these against `postgres:17` and `redis:8` service containers, plus a production dependency audit, migrate, seed, build, `pnpm proof` against the built API, and a build of the Docker images.
 
 What the suites cover:
 
@@ -260,12 +263,12 @@ What the suites cover:
 
 **Overbooking.** Seat counts change only through the conditional `UPDATE` shown in the proof, with `CHECK (sold + reserved <= capacity AND sold >= 0 AND reserved >= 0)` behind it. Each tier has `capacity`, `sold` and `reserved`. The tier capacities may not add up to more than the event's `venueCapacity`, and a tier's capacity cannot drop below `sold + reserved`. Locks are always taken in the same order (event, then promo code, then tier), so the booking, release and cancel paths cannot deadlock each other.
 
-**Holds and expiry.** A hold lasts `HOLD_TTL_MINUTES` (10): long enough to pay, short enough that abandoned seats come back quickly. A partial unique index allows one `PENDING` booking per user and event, so one account cannot tie up a tier with repeated holds. Expiry has two parts, and Postgres is the source of truth for both:
+**Holds and expiry.** A hold lasts `HOLD_TTL_MINUTES` (10): long enough to pay, short enough that abandoned seats come back quickly. A partial unique index allows one `PENDING` booking per user and event, so one account cannot tie up a tier with repeated holds. Prisma cannot express a partial index, so `bookings_one_pending_per_user_event` lives in raw SQL in the init migration (with the `CHECK` constraints); check every generated migration to make sure it does not drop it. Expiry has two parts, and Postgres is the source of truth for both:
 
 1. Creating a hold schedules a BullMQ delayed job (`jobId = bookingId`) for `expiresAt`. Paying or cancelling removes it.
 2. A sweeper runs every minute and releases any `PENDING` booking past its expiry. It locks one booking at a time with `FOR UPDATE SKIP LOCKED`, in short transactions, so several API instances never release the same hold or wait on each other.
 
-A release is conditional (`WHERE status = 'PENDING'`), so when the job and the sweeper race, only one of them returns the seats. Payment also checks `expires_at > now()` and answers `410 Gone` if the hold has lapsed, even when neither the job nor the sweeper has run yet.
+A release is conditional (`WHERE status = 'PENDING'`), so when the job and the sweeper race, only one of them returns the seats. Payment also only succeeds while `expires_at` is later than the API's clock (`new Date()`), and answers `410 Gone` if the hold has lapsed, even when neither the job nor the sweeper has run yet. The sweeper compares against the database's `now()` instead, so the API hosts and Postgres are assumed to share one synchronised clock source (NTP).
 
 _BullMQ over RabbitMQ:_ BullMQ has delayed jobs that can be cancelled by ID, plus a first-party NestJS module. RabbitMQ needs a plugin or a TTL and dead-letter workaround for delays. Redis is already there for rate limiting. _Why not only a cron:_ the job releases seats on time, and the sweeper covers jobs that Redis lost.
 
@@ -296,9 +299,10 @@ The seats always go back on sale, whatever percentage is refunded. `GET /booking
 - Environment variables are validated with Zod at startup. A missing value stops the app, and so does the `change-me` placeholder secret in production.
 - Structured `pino` logs carry a request ID, which also appears in every error body: `{ statusCode, error, message, requestId }`.
 - `409` means sold out or conflict, `410` an expired hold, `422` a business-rule violation.
-- `helmet`, a CORS allow-list, and rate limits with counters in Redis, so they hold across instances. The default limit is per user, or per IP when anonymous, and fails open if Redis is down. Auth endpoints have a stricter 10/min per-IP limit that fails closed. `TRUST_PROXY` must be `true` only behind a proxy you control.
+- Refunding a booking that is not `PAID` returns `409` (a state conflict, the same answer the losing side of two concurrent refunds gets), while a refund inside the 48-hour window returns `422`.
+- `helmet`, a CORS allow-list, and rate limits with counters in Redis, so they hold across instances. The default limit is per user, or per IP when anonymous, and fails open if Redis is down. Auth endpoints have a stricter 10/min per-IP limit that fails closed. `TRUST_PROXY` must be `true` only behind a proxy you control, and the API must not be reachable around it; the compose stack binds every published port to `127.0.0.1` for that reason.
 - A configurable connection pool and transaction timeouts (a pool wait returns `503`). Deadlocked or serialization-failed booking transactions are retried twice with jitter.
-- Graceful shutdown, `/health/live` and `/health/ready`. The Docker image runs as a non-root user.
+- Graceful shutdown, `/health/live` and `/health/ready`. The API and web Docker images both run as non-root users.
 
 ### What I'd improve with more time
 
@@ -311,6 +315,7 @@ The seats always go back on sale, whatever percentage is refunded. `GET /booking
 - Mark holds whose release keeps failing, so the sweeper stops logging the same booking every minute.
 - Use the server clock for the frontend countdown, so a skewed client clock does not mislead. Refresh shares the auth rate limit, so heavy reloading can return `429`. The session is kept and a message is shown, but the limit could be split.
 - Partial refunds, several tiers per booking, assigned seating, a waitlist that is notified when seats free up.
+- Make the `pnpm audit` step in CI blocking again once there is a process for triaging advisories; today it only reports, so a new upstream advisory cannot fail an unrelated change.
 - Email verification and password reset. An audit log of inventory changes. Metrics and tracing (OpenTelemetry), and a real deployment.
 
 ## API overview

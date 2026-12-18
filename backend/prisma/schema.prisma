@@ -133,6 +133,10 @@ model PromoCode {
   @@map("promo_codes")
 }
 
+/// At most one PENDING booking per user and event is enforced by the partial unique index
+/// `bookings_one_pending_per_user_event` (WHERE status = 'PENDING'), created in raw SQL in the init
+/// migration because Prisma cannot express it. Check every generated migration: it must not drop
+/// that index (or the CHECK constraints added next to it).
 model Booking {
   id             String        @id @default(uuid(7)) @db.Uuid
   userId         String        @map("user_id") @db.Uuid
