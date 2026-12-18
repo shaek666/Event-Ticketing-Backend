@@ -202,6 +202,13 @@ describe('promo codes (e2e)', () => {
         status: 422,
       });
       await expect(promos.findApplicable(event.id, 'WINDOW', vip().id, now)).resolves.toBeDefined();
+      const start = new Date(now.getTime() - day);
+      await expect(
+        promos.findApplicable(event.id, 'WINDOW', vip().id, start),
+      ).resolves.toBeDefined();
+      await expect(
+        promos.findApplicable(event.id, 'WINDOW', vip().id, new Date(start.getTime() - 1)),
+      ).rejects.toMatchObject({ status: 422 });
       const edge = new Date(now.getTime() + day);
       await expect(
         promos.findApplicable(event.id, 'WINDOW', vip().id, edge),
@@ -218,6 +225,24 @@ describe('promo codes (e2e)', () => {
           promos.findApplicable(event.id, 'USEDUP', vip().id, new Date(), tx),
         ),
       ).resolves.toMatchObject({ code: 'USEDUP', usedCount: 1 });
+    });
+
+    it('reads through the given transaction (sees a promo created in that uncommitted tx)', async () => {
+      const found = await prisma.$transaction(async (tx) => {
+        const created = await tx.promoCode.create({
+          data: {
+            eventId: event.id,
+            code: 'INTX',
+            discountType: 'PERCENT',
+            discountValue: 10,
+            maxUses: 1,
+          },
+        });
+        const hit = await promos.findApplicable(event.id, 'intx', vip().id, new Date(), tx);
+        expect(hit.id).toBe(created.id);
+        return hit;
+      });
+      expect(found.code).toBe('INTX');
     });
   });
 });

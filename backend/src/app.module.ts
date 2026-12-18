@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ScheduleModule } from '@nestjs/schedule';
 import { LoggerModule } from 'nestjs-pino';
 import { AuthModule } from './auth/auth.module.js';
+import { BookingsModule } from './bookings/bookings.module.js';
 import { SecurityModule } from './common/security.module.js';
 import { resolveRequestId } from './common/request-id.middleware.js';
 import { ConfigModule } from './config/config.module.js';
@@ -31,6 +32,7 @@ import { PrismaModule } from './prisma/prisma.module.js';
     SecurityModule,
     AuthModule,
     EventsModule,
+    BookingsModule,
     HealthModule,
   ],
 })
