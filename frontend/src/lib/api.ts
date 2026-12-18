@@ -31,6 +31,8 @@ export interface Session {
 type SessionListener = (session: Session | null) => void;
 
 let accessToken: string | null = null;
+/** Bumped on every session change, so a refresh that resolves later cannot overwrite it. */
+let generation = 0;
 let refreshInFlight: Promise<Session | null> | null = null;
 const listeners = new Set<SessionListener>();
 
@@ -39,6 +41,7 @@ export function getAccessToken(): string | null {
 }
 
 export function setSession(session: Session | null): void {
+  generation += 1;
   accessToken = session?.accessToken ?? null;
   for (const listener of listeners) listener(session);
 }
@@ -51,7 +54,13 @@ export function onSessionChange(listener: SessionListener): () => void {
 
 /**
  * Exchange the refresh cookie for a new access token. Concurrent callers share one request.
- * Resolves to null (and clears the session) when the cookie is missing, expired or revoked.
+ * - Resolves to the new session on success.
+ * - Resolves to null and clears the session when the API rejects the cookie (401/403:
+ *   missing, expired or revoked).
+ * - Rejects with an ApiError and keeps the current session on transient failures
+ *   (429 throttled, 5xx, network down), so a blip does not sign the user out.
+ * - Resolves to null without touching the session if the session changed meanwhile
+ *   (e.g. the user signed out while the refresh was in flight).
  */
 export function refreshSession(): Promise<Session | null> {
   if (!refreshInFlight) {
@@ -63,22 +72,33 @@ export function refreshSession(): Promise<Session | null> {
 }
 
 async function doRefresh(): Promise<Session | null> {
-  try {
-    const res = await fetch(`${API_BASE}/auth/refresh`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { Accept: 'application/json' },
-    });
-    if (!res.ok) {
-      setSession(null);
-      return null;
-    }
-    const session = (await res.json()) as Session;
-    setSession(session);
-    return session;
-  } catch {
-    // Network failure: keep whatever session we had; the caller sees the original 401.
+  const startedAt = generation;
+  const res = await send('/auth/refresh', { method: 'POST' }, null);
+  if (generation !== startedAt) return null; // signed out or in again meanwhile: ignore
+
+  if (res.status === 401 || res.status === 403) {
+    setSession(null);
     return null;
+  }
+  if (!res.ok) return parse<never>(res); // throws ApiError; the session is kept
+
+  const session = (await res.json()) as Session;
+  if (generation !== startedAt) return null;
+  setSession(session);
+  return session;
+}
+
+/**
+ * Sign out: drop the in-memory session first (so an in-flight refresh resolving later is
+ * ignored), then ask the API to revoke the refresh token. A failed logout call is not an
+ * error for the user: the local session is already gone.
+ */
+export async function endSession(): Promise<void> {
+  setSession(null);
+  try {
+    await fetch(`${API_BASE}/auth/logout`, { method: 'POST', credentials: 'include' });
+  } catch {
+    // Network failure: the cookie expires on its own; nothing to show.
   }
 }
 
@@ -95,12 +115,13 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 
   if (res.status === 401 && !path.startsWith('/auth/')) {
     // Another request may already have refreshed while this one was in flight.
+    // A transient refresh failure (429, 5xx, network) throws here and keeps the session.
     let token = accessToken !== tokenUsed ? accessToken : null;
     if (!token) token = (await refreshSession())?.accessToken ?? null;
     if (token) {
       res = await send(path, options, token);
+      if (res.status === 401) setSession(null); // a fresh token was rejected too
     }
-    if (res.status === 401) setSession(null);
   }
 
   return parse<T>(res);
@@ -150,6 +171,7 @@ function safeJson(text: string): unknown {
 }
 
 function errorMessage(status: number, message: unknown): string {
+  if (status === 429) return 'Too many requests. Please wait a moment and try again.';
   if (Array.isArray(message) && message.length > 0) return message.join('. ');
   if (typeof message === 'string' && message.length > 0) return message;
   if (status === 503) return 'The service is busy. Please try again.';

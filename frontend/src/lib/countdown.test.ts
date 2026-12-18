@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isHoldExpired } from './bookings';
+import { isDuplicateHold, isHoldExpired } from './bookings';
 import { formatCountdown, remainingMs, useCountdown } from './countdown';
 
 describe('remainingMs / formatCountdown', () => {
@@ -55,5 +55,15 @@ describe('useCountdown', () => {
       ms: 0,
       expired: false,
     });
+  });
+});
+
+describe('isDuplicateHold', () => {
+  it('is any 409 from booking that is not a sold-out message', () => {
+    const msg = 'You already have a pending booking for this event';
+    expect(isDuplicateHold({ status: 409, message: msg })).toBe(true);
+    expect(isDuplicateHold({ status: 409, message: 'Not enough tickets available' })).toBe(false);
+    expect(isDuplicateHold({ status: 409, message: 'Promo code usage limit reached' })).toBe(false);
+    expect(isDuplicateHold({ status: 422, message: msg })).toBe(false);
   });
 });

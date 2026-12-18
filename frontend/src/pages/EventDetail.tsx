@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { useAuth } from '../auth';
 import { Alert } from '../components/ui';
 import { ApiError, describeError, request } from '../lib/api';
+import { isDuplicateHold } from '../lib/bookings';
 import { formatDateTime, formatMoney, plural } from '../lib/format';
 import type { Booking, EventDetail } from '../lib/types';
 
@@ -187,7 +188,7 @@ export function EventDetailPage() {
           {error && (
             <Alert>
               {error.message}
-              {error.message.toLowerCase().includes('pending booking') && (
+              {isDuplicateHold(error) && (
                 <>
                   {' '}
                   <Link to="/bookings">Go to My bookings</Link>

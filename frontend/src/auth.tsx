@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  API_BASE,
+  endSession,
   onSessionChange,
   refreshSession,
   request,
@@ -35,7 +35,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const unsubscribe = onSessionChange((s) => setUser(s?.user ?? null));
     // Restore the session from the refresh cookie, if there is one.
-    void refreshSession().finally(() => setReady(true));
+    // A transient failure (429, 5xx, offline) just leaves the visitor signed out for now.
+    refreshSession()
+      .catch(() => null)
+      .finally(() => setReady(true));
     return unsubscribe;
   }, []);
 
@@ -57,16 +60,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return session.user;
   }, []);
 
-  const logout = useCallback(async () => {
-    try {
-      await fetch(`${API_BASE}/auth/logout`, {
-        method: 'POST',
-        credentials: 'include',
-      });
-    } finally {
-      setSession(null);
-    }
-  }, []);
+  const logout = useCallback(() => endSession(), []);
 
   const value = useMemo(
     () => ({ ready, user, login, register, logout }),

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ApiError,
+  endSession,
   getAccessToken,
   onSessionChange,
   refreshSession,
@@ -186,5 +187,74 @@ describe('request()', () => {
     fetchMock.mockResolvedValueOnce(json(401, { message: 'Missing refresh token' }));
     await expect(refreshSession()).resolves.toBeNull();
     expect(getAccessToken()).toBeNull();
+  });
+
+  describe('refresh failures', () => {
+    const refreshCalls = () =>
+      fetchMock.mock.calls.filter((c) => urlOf(c).endsWith('/auth/refresh'));
+
+    it('refresh 401 logs out', async () => {
+      fetchMock
+        .mockResolvedValueOnce(json(401, { message: 'expired' }))
+        .mockResolvedValueOnce(json(401, { message: 'Refresh token reused' }));
+      await expect(request('/bookings/me')).rejects.toMatchObject({ status: 401 });
+      expect(getAccessToken()).toBeNull();
+    });
+
+    it('refresh 403 logs out', async () => {
+      fetchMock.mockResolvedValueOnce(json(403, { message: 'Forbidden' }));
+      await expect(refreshSession()).resolves.toBeNull();
+      expect(getAccessToken()).toBeNull();
+    });
+
+    it('refresh 429 keeps the session and surfaces a wait-a-moment error', async () => {
+      fetchMock
+        .mockResolvedValueOnce(json(401, { message: 'expired' }))
+        .mockResolvedValueOnce(json(429, { message: 'ThrottlerException: Too Many Requests' }));
+      await expect(request('/bookings/me')).rejects.toMatchObject({
+        status: 429,
+        message: 'Too many requests. Please wait a moment and try again.',
+      });
+      expect(getAccessToken()).toBe('old');
+      expect(refreshCalls()).toHaveLength(1);
+    });
+
+    it('refresh 503 keeps the session', async () => {
+      fetchMock
+        .mockResolvedValueOnce(json(401, { message: 'expired' }))
+        .mockResolvedValueOnce(json(503, { message: 'Service unavailable' }));
+      await expect(request('/bookings/me')).rejects.toMatchObject({ status: 503 });
+      expect(getAccessToken()).toBe('old');
+    });
+
+    it('refresh network failure keeps the session', async () => {
+      fetchMock
+        .mockResolvedValueOnce(json(401, { message: 'expired' }))
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      await expect(request('/bookings/me')).rejects.toMatchObject({ status: 0 });
+      expect(getAccessToken()).toBe('old');
+    });
+  });
+
+  describe('endSession (logout)', () => {
+    it('a refresh resolving after logout cannot bring the session back', async () => {
+      const refresh = deferred<Response>();
+      fetchMock.mockImplementation((url: string) =>
+        url.endsWith('/auth/refresh')
+          ? refresh.promise
+          : Promise.resolve(new Response(null, { status: 204 })),
+      );
+      const pending = refreshSession();
+      await endSession();
+      refresh.resolve(json(200, { accessToken: 'resurrected', user }));
+      await expect(pending).resolves.toBeNull();
+      expect(getAccessToken()).toBeNull();
+    });
+
+    it('does not reject when the logout call fails', async () => {
+      fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      await expect(endSession()).resolves.toBeUndefined();
+      expect(getAccessToken()).toBeNull();
+    });
   });
 });
