@@ -10,9 +10,7 @@ import {
   MinLength,
   ValidateIf,
 } from 'class-validator';
-
-/** Skips validation only for undefined. `@ValidateIf(v !== undefined)` (unlike `@IsOptional`) rejects explicit nulls. */
-const present = (_: unknown, v: unknown) => v !== undefined;
+import { present } from '../../common/validation.js';
 
 /** All fields optional. venueCapacity and startsAt are only editable while the event is DRAFT. */
 export class UpdateEventDto {

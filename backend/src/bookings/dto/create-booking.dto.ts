@@ -1,9 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsInt, IsString, IsUUID, Matches, Max, Min, ValidateIf } from 'class-validator';
-
-/** Skips validation only for undefined, so explicit nulls are rejected (unlike `@IsOptional`). */
-const present = (_: unknown, v: unknown) => v !== undefined;
+import { present } from '../../common/validation.js';
 
 export class CreateBookingDto {
   @ApiProperty({ format: 'uuid' })

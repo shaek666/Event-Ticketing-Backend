@@ -13,9 +13,7 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { DiscountType } from '../../generated/prisma/client.js';
-
-/** Skips validation only for undefined, so explicit nulls are rejected (unlike `@IsOptional`). */
-const present = (_: unknown, v: unknown) => v !== undefined;
+import { present } from '../../common/validation.js';
 
 /** PERCENT values are capped at 100. (`@ValidateIf` would switch off every validator on the property.) */
 const PercentAtMost100 = () =>
