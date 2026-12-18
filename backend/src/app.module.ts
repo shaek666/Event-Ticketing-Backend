@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ScheduleModule } from '@nestjs/schedule';
 import { LoggerModule } from 'nestjs-pino';
 import { AuthModule } from './auth/auth.module.js';
 import { resolveRequestId } from './common/request-id.middleware.js';
@@ -18,11 +19,12 @@ import { PrismaModule } from './prisma/prisma.module.js';
           level: env.NODE_ENV === 'test' ? 'silent' : 'info',
           genReqId: (req) =>
             (req.id as string | undefined) ?? resolveRequestId(req.headers['x-request-id']),
-          redact: ['req.headers.authorization', 'req.headers.cookie'],
+          redact: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'],
           autoLogging: { ignore: (req) => req.url?.includes('/health/') ?? false },
         },
       }),
     }),
+    ScheduleModule.forRoot(),
     PrismaModule,
     AuthModule,
     EventsModule,

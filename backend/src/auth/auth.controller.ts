@@ -1,6 +1,17 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Post, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Inject,
+  Post,
+  Req,
+  Res,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import type { CookieOptions, Response } from 'express';
+import type { CookieOptions, Request, Response } from 'express';
 import type { AuthUser } from '../common/auth-user.js';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { Public } from '../common/decorators/public.decorator.js';
@@ -41,11 +52,40 @@ export class AuthController {
     return { accessToken, user };
   }
 
+  @Public()
+  @Post('refresh')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Rotate the refresh cookie and return a new access token' })
+  async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const raw = this.readRefreshCookie(req);
+    if (!raw) throw new UnauthorizedException('Missing refresh token');
+    const { userId, accessToken, refreshToken } = await this.tokens.rotate(raw);
+    const user = await this.auth.me(userId);
+    this.setRefreshCookie(res, refreshToken);
+    return { accessToken, user };
+  }
+
+  @Public()
+  @Post('logout')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Revoke the refresh token family and clear the cookie' })
+  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<void> {
+    const raw = this.readRefreshCookie(req);
+    if (raw) await this.tokens.revokeFamilyByToken(raw);
+    // Express 5 ignores maxAge/expires here; path and flags must match the original cookie.
+    res.clearCookie(REFRESH_COOKIE, this.refreshCookieOptions());
+  }
+
   @Get('me')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Current user' })
   me(@CurrentUser() user: AuthUser): Promise<PublicUser> {
     return this.auth.me(user.id);
+  }
+
+  private readRefreshCookie(req: Request): string | undefined {
+    const value = (req.cookies as Record<string, unknown> | undefined)?.[REFRESH_COOKIE];
+    return typeof value === 'string' && value.length > 0 ? value : undefined;
   }
 
   private setRefreshCookie(res: Response, refreshToken: string): void {
