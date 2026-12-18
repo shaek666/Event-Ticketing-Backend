@@ -58,7 +58,10 @@ jobs:
       # Clean install from the lockfile. Runs `prisma generate` (backend postinstall).
       - run: pnpm install --frozen-lockfile
 
+      # Reports only: a new upstream advisory should not fail an unrelated change. The findings
+      # still show in the step log and the job summary marks the step.
       - name: Audit production dependencies
+        continue-on-error: true
         run: pnpm audit --prod --audit-level high
 
       - run: pnpm lint
@@ -88,10 +91,19 @@ jobs:
       - name: Concurrency proof against the built API
         run: |
           (cd backend && node dist/src/main.js > ../api.log 2>&1 &)
+          ready=false
           for _ in $(seq 1 30); do
-            curl -fs http://localhost:3000/api/v1/health/ready > /dev/null && break
+            if curl -fs http://localhost:3000/api/v1/health/ready > /dev/null; then
+              ready=true
+              break
+            fi
             sleep 1
           done
+          if [ "$ready" != true ]; then
+            echo "API was not ready after 30 s"
+            cat api.log
+            exit 1
+          fi
           pnpm proof
 
       - name: API log
