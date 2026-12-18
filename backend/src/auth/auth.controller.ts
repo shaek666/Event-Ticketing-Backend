@@ -108,12 +108,12 @@ export class AuthController {
     res.cookie(REFRESH_COOKIE, refreshToken, this.refreshCookieOptions());
   }
 
-  /** Shared with Task 5 (rotation) and logout (clearCookie needs the same path). */
+  /** Shared by login/refresh and logout (clearCookie needs the same path). */
   refreshCookieOptions(): CookieOptions {
     return {
       httpOnly: true,
       sameSite: 'strict',
-      secure: this.env.NODE_ENV === 'production',
+      secure: this.env.COOKIE_SECURE,
       path: REFRESH_COOKIE_PATH,
       maxAge: this.tokens.refreshTtlMs,
     };

@@ -73,6 +73,25 @@ describe('production hardening', () => {
   });
 });
 
+describe('COOKIE_SECURE', () => {
+  it('defaults to true only in production', () => {
+    expect(loadEnv(valid).COOKIE_SECURE).toBe(false);
+    expect(loadEnv({ ...valid, NODE_ENV: 'test' }).COOKIE_SECURE).toBe(false);
+    expect(loadEnv({ ...valid, NODE_ENV: 'production' }).COOKIE_SECURE).toBe(true);
+  });
+
+  it('an explicit value wins over NODE_ENV', () => {
+    expect(
+      loadEnv({ ...valid, NODE_ENV: 'production', COOKIE_SECURE: 'false' }).COOKIE_SECURE,
+    ).toBe(false);
+    expect(loadEnv({ ...valid, COOKIE_SECURE: 'true' }).COOKIE_SECURE).toBe(true);
+  });
+
+  it('rejects values other than true or false', () => {
+    expect(() => loadEnv({ ...valid, COOKIE_SECURE: 'yes' })).toThrow(/COOKIE_SECURE/);
+  });
+});
+
 describe('database pool and transaction settings', () => {
   it('defaults to a 10-connection pool, 5 s maxWait and 10 s timeout', () => {
     const env = loadEnv(valid);

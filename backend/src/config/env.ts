@@ -32,6 +32,8 @@ const envSchema = z
     THROTTLE_TTL_MS: z.coerce.number().int().positive().default(60_000),
     THROTTLE_LIMIT: z.coerce.number().int().positive().default(100),
     TRUST_PROXY: booleanString.default(false),
+    /** `Secure` flag on the refresh cookie. Defaults to NODE_ENV === 'production'. */
+    COOKIE_SECURE: booleanString.optional(),
     /** Max Postgres connections in the API's pool (node-postgres `max`). */
     DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
     /** How long an interactive transaction may wait for a pooled connection before failing (P2028). */
@@ -50,7 +52,11 @@ const envSchema = z
         message: 'is the .env.example placeholder; set a real secret in production',
       });
     }
-  });
+  })
+  .transform((env) => ({
+    ...env,
+    COOKIE_SECURE: env.COOKIE_SECURE ?? env.NODE_ENV === 'production',
+  }));
 
 export type Env = z.infer<typeof envSchema>;
 
