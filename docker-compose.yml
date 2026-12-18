@@ -28,36 +28,84 @@ services:
       timeout: 3s
       retries: 10
 
-  # Full profile: `docker compose --profile full up --build`.
-  # Dockerfiles are added in the final task.
+  # ---------------------------------------------------------------------------
+  # Whole app in containers:  docker compose --profile full up --build
+  # Demo data (once):          docker compose --profile seed run --rm seed
+  # Plain `docker compose up -d` still starts only postgres and redis for local dev.
+  # ---------------------------------------------------------------------------
+
+  # One-shot: applies pending migrations, then exits. The api waits for it to succeed.
+  migrate:
+    profiles: ["full", "seed"]
+    build: &backend-tools
+      context: .
+      dockerfile: backend/Dockerfile
+      target: build
+    image: event-ticketing/backend-tools
+    command: ["node_modules/.bin/prisma", "migrate", "deploy"]
+    environment:
+      DATABASE_URL: &docker-db-url postgresql://${POSTGRES_USER:-ticketing}:${POSTGRES_PASSWORD:-ticketing}@postgres:5432/ticketing
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  # One-shot: idempotent demo users and events (refuses to run with NODE_ENV=production).
+  seed:
+    profiles: ["seed"]
+    build: *backend-tools
+    image: event-ticketing/backend-tools
+    command: ["node_modules/.bin/tsx", "prisma/seed.ts"]
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: *docker-db-url
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    restart: "no"
+
   api:
     profiles: ["full"]
     build:
       context: .
       dockerfile: backend/Dockerfile
-    depends_on:
-      postgres: { condition: service_healthy }
-      redis: { condition: service_healthy }
+      target: runtime
+    image: event-ticketing/api
+    restart: unless-stopped
+    # Optional: tunables such as HOLD_TTL_MINUTES or PLATFORM_FEE_BPS from your .env.
+    # The values under `environment` win over it.
+    env_file:
+      - path: .env
+        required: false
     environment:
       NODE_ENV: production
       PORT: 3000
-      DATABASE_URL: postgresql://${POSTGRES_USER:-ticketing}:${POSTGRES_PASSWORD:-ticketing}@postgres:5432/ticketing
+      DATABASE_URL: *docker-db-url
       REDIS_URL: redis://redis:6379/0
-      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-}  # required (min 32 chars); app fails fast if unset
+      # Local demo stack only: a fixed secret lets the stack start without editing anything and
+      # lets `pnpm proof` on the host mint matching tokens. The API refuses the .env.example
+      # placeholder in production; a real deployment injects its own secret.
+      JWT_ACCESS_SECRET: ${COMPOSE_JWT_ACCESS_SECRET:-local-compose-demo-secret-not-for-deployment}
       CORS_ORIGINS: http://localhost:8080
+      # Behind nginx (the `web` service), one proxy hop.
       TRUST_PROXY: "true"
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
     ports:
-      - "3000:3000"
+      - "${API_PORT:-3000}:3000"
 
+  # nginx: the built frontend plus a same-origin proxy of /api to the api service.
   web:
     profiles: ["full"]
     build:
       context: .
       dockerfile: frontend/Dockerfile
+    image: event-ticketing/web
+    restart: unless-stopped
     depends_on:
-      - api
+      api: { condition: service_healthy }
     ports:
-      - "8080:80"
+      - "${WEB_PORT:-8080}:80"
 
 volumes:
   pgdata:
