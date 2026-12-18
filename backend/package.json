@@ -10,7 +10,7 @@
     "test": "NODE_OPTIONS='--experimental-vm-modules --disable-warning=ExperimentalWarning' jest",
     "test:e2e": "NODE_OPTIONS='--experimental-vm-modules --disable-warning=ExperimentalWarning' jest --config test/jest-e2e.config.js --runInBand",
     "db:migrate": "prisma migrate deploy",
-    "db:seed": "echo 'db:seed is added with Prisma in the next task' && exit 1",
+    "db:seed": "tsx prisma/seed.ts",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "db:generate": "prisma generate",
@@ -60,6 +60,7 @@
     "prisma": "7.10.1",
     "supertest": "^7.3.2",
     "ts-jest": "^29.4.15",
+    "tsx": "^4.23.16",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.76.0"
   }

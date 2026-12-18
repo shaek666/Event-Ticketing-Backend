@@ -196,4 +196,40 @@ describe('organizer reports (e2e)', () => {
     const filtered = await get(`/organizer/report?organizerId=${other.id}`, admin).expect(200);
     expect(filtered.body.map((e: { eventId: string }) => e.eventId)).toEqual([foreign.id]);
   });
+
+  it('ignores organizerId for a non-admin organizer (still only their own events)', async () => {
+    await createEvent(prisma, other.id, { title: 'Not Mine' });
+    const res = await get(`/organizer/report?organizerId=${other.id}`, organizer).expect(200);
+    expect(res.body.map((e: { eventId: string }) => e.eventId)).toEqual([event.id]);
+  });
+
+  it('excludes an expired PENDING booking from activeHolds', async () => {
+    await seedBooking(event, 'VIP', customers[3].id, {
+      quantity: 2,
+      total: 10000,
+      status: BookingStatus.PENDING,
+      expiresAt: new Date(Date.now() - 60_000),
+    });
+    const res = await get(`/organizer/events/${event.id}/report`, organizer).expect(200);
+    const vip = (res.body.tiers as { name: string }[]).find((t) => t.name === 'VIP');
+    expect(vip).toMatchObject({ activeHolds: 0, ticketsSold: 2, grossCents: 10000 });
+    expect(res.body.totals.activeHolds).toBe(0);
+  });
+
+  it('excludes CANCELLED and EXPIRED bookings from gross and ticketsSold', async () => {
+    await seedBooking(event, 'VIP', customers[3].id, {
+      quantity: 4,
+      total: 20000,
+      status: BookingStatus.CANCELLED,
+    });
+    await seedBooking(event, 'VIP', customers[3].id, {
+      quantity: 3,
+      total: 15000,
+      status: BookingStatus.EXPIRED,
+    });
+    const res = await get(`/organizer/events/${event.id}/report`, organizer).expect(200);
+    const vip = (res.body.tiers as { name: string }[]).find((t) => t.name === 'VIP');
+    expect(vip).toMatchObject({ ticketsSold: 2, grossCents: 10000, netCents: 9000 });
+    expect(res.body.totals).toMatchObject({ ticketsSold: 5, grossCents: 16800, netCents: 14220 });
+  });
 });
