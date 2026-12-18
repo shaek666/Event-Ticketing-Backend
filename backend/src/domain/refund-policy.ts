@@ -1,3 +1,5 @@
+import { assertCents } from './money.js';
+
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 
@@ -11,6 +13,11 @@ export const REFUND_WINDOWS = {
 } as const;
 
 export function calculateRefund(paidCents: number, eventStart: Date, now: Date): RefundQuote {
+  // Fail loudly: an invalid date would otherwise make every comparison false and quote 0%.
+  assertCents(paidCents, 'paidCents');
+  assertValidDate(eventStart, 'eventStart');
+  assertValidDate(now, 'now');
+
   // Negative once the event has started, which falls through to 0%.
   const msUntilStart = eventStart.getTime() - now.getTime();
 
@@ -25,4 +32,10 @@ export function calculateRefund(paidCents: number, eventStart: Date, now: Date):
 
   // Floor so the refund can never exceed what was paid (50% of 999 -> 499).
   return { percent, refundCents: Math.floor((paidCents * percent) / 100) };
+}
+
+function assertValidDate(value: Date, name: string): void {
+  if (!(value instanceof Date) || Number.isNaN(value.getTime())) {
+    throw new RangeError(`${name} must be a valid Date, got ${String(value)}`);
+  }
 }

@@ -36,4 +36,13 @@ describe('calculateRefund', () => {
   it('floors the refund so it never exceeds what was paid', () => {
     expect(calculateRefund(999, start, before(3 * DAY))).toEqual({ percent: 50, refundCents: 499 });
   });
+
+  it.each([-1, 12.5, Number.NaN])('rejects invalid paidCents %p instead of quoting 0%%', (paid) => {
+    expect(() => calculateRefund(paid, start, before(8 * DAY))).toThrow(RangeError);
+  });
+
+  it('rejects an invalid date instead of silently quoting 0%', () => {
+    expect(() => calculateRefund(10000, new Date('not-a-date'), before(8 * DAY))).toThrow(RangeError);
+    expect(() => calculateRefund(10000, start, new Date(Number.NaN))).toThrow(RangeError);
+  });
 });

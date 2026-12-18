@@ -1,6 +1,6 @@
 export type PromoDiscount = { discountType: 'PERCENT' | 'FIXED'; discountValue: number };
 
-function assertCents(value: number, name: string): void {
+export function assertCents(value: number, name: string): void {
   if (!Number.isInteger(value) || value < 0) {
     throw new RangeError(`${name} must be a non-negative integer number of cents, got ${value}`);
   }
