@@ -16,7 +16,7 @@ export default {
     ],
   },
   globalSetup: '<rootDir>/global-setup.ts',
-  setupFiles: ['<rootDir>/setup-env.ts'],
+  setupFiles: ['<rootDir>/setup-env.ts', '<rootDir>/preload.cjs'],
   testEnvironment: 'node',
   testTimeout: 30000,
 };

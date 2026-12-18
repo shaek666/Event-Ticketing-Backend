@@ -10,12 +10,20 @@ import {
   Res,
   UnauthorizedException,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiCookieAuth,
+  ApiOperation,
+  ApiTags,
+  ApiTooManyRequestsResponse,
+} from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import type { CookieOptions, Request, Response } from 'express';
 import type { AuthUser } from '../common/auth-user.js';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { Public } from '../common/decorators/public.decorator.js';
 import { ENV, type Env } from '../config/env.js';
+import { AUTH_THROTTLE } from '../common/security.module.js';
 import { AuthService, type PublicUser } from './auth.service.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
@@ -34,6 +42,8 @@ export class AuthController {
   ) {}
 
   @Public()
+  @Throttle({ auth: AUTH_THROTTLE })
+  @ApiTooManyRequestsResponse({ description: 'Too many attempts' })
   @Post('register')
   @ApiOperation({ summary: 'Create a CUSTOMER account and sign in' })
   async register(@Body() dto: RegisterDto, @Res({ passthrough: true }) res: Response) {
@@ -43,6 +53,8 @@ export class AuthController {
   }
 
   @Public()
+  @Throttle({ auth: AUTH_THROTTLE })
+  @ApiTooManyRequestsResponse({ description: 'Too many attempts' })
   @Post('login')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Sign in; returns an access token and sets the refresh cookie' })
@@ -53,8 +65,11 @@ export class AuthController {
   }
 
   @Public()
+  @Throttle({ auth: AUTH_THROTTLE })
+  @ApiTooManyRequestsResponse({ description: 'Too many attempts' })
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
+  @ApiCookieAuth('rt')
   @ApiOperation({ summary: 'Rotate the refresh cookie and return a new access token' })
   async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const raw = this.readRefreshCookie(req);
@@ -68,6 +83,7 @@ export class AuthController {
   @Public()
   @Post('logout')
   @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiCookieAuth('rt')
   @ApiOperation({ summary: 'Revoke the refresh token family and clear the cookie' })
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<void> {
     const raw = this.readRefreshCookie(req);

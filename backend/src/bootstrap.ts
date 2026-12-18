@@ -38,6 +38,7 @@ export async function createApp(): Promise<INestApplication> {
       .setDescription('Events, ticket tiers, bookings, refunds and organizer reports')
       .setVersion('1.0')
       .addBearerAuth()
+      .addCookieAuth('rt', undefined, 'rt')
       .build(),
   );
   SwaggerModule.setup('api/docs', app, document);

@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ScheduleModule } from '@nestjs/schedule';
 import { LoggerModule } from 'nestjs-pino';
 import { AuthModule } from './auth/auth.module.js';
+import { SecurityModule } from './common/security.module.js';
 import { resolveRequestId } from './common/request-id.middleware.js';
 import { ConfigModule } from './config/config.module.js';
 import { ENV, type Env } from './config/env.js';
@@ -26,6 +27,8 @@ import { PrismaModule } from './prisma/prisma.module.js';
     }),
     ScheduleModule.forRoot(),
     PrismaModule,
+    // Before AuthModule so the throttler guard runs before JwtAuthGuard.
+    SecurityModule,
     AuthModule,
     EventsModule,
     HealthModule,

@@ -6,6 +6,7 @@ import { sha256Hex, TokensService } from '../src/auth/tokens.service.js';
 import type { PrismaService } from '../src/prisma/prisma.service.js';
 import { bootTestApp, registerAndLogin } from './helpers/app.js';
 import { resetDb } from './helpers/db.js';
+import { flushThrottle } from './helpers/throttle.js';
 
 const DAY = 86_400_000;
 
@@ -31,6 +32,7 @@ describe('refresh tokens (e2e)', () => {
   });
   beforeEach(async () => {
     await resetDb(prisma);
+    await flushThrottle();
   });
 
   it('rt cookie value hashes (sha256 hex) to the stored tokenHash', async () => {
