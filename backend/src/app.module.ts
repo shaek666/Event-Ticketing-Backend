@@ -4,6 +4,7 @@ import { resolveRequestId } from './common/request-id.middleware.js';
 import { ConfigModule } from './config/config.module.js';
 import { ENV, type Env } from './config/env.js';
 import { HealthModule } from './health/health.module.js';
+import { PrismaModule } from './prisma/prisma.module.js';
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { HealthModule } from './health/health.module.js';
         },
       }),
     }),
+    PrismaModule,
     HealthModule,
   ],
 })

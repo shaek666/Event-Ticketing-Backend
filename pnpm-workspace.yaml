@@ -3,4 +3,6 @@ packages:
   - frontend
 allowBuilds:
   '@parcel/watcher': false
+  '@prisma/engines': false
   '@scarf/scarf': false
+  prisma: false

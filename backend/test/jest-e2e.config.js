@@ -15,6 +15,7 @@ export default {
       },
     ],
   },
+  globalSetup: '<rootDir>/global-setup.ts',
   setupFiles: ['<rootDir>/setup-env.ts'],
   testEnvironment: 'node',
   testTimeout: 30000,
