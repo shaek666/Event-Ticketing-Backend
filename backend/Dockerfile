@@ -15,13 +15,15 @@ WORKDIR /app
 FROM base AS build
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY backend/package.json backend/
-COPY backend/prisma backend/prisma
+# postinstall runs `prisma generate`, which needs only the schema and the Prisma config. The
+# migrations and the seed are copied after the install, so changing them keeps this layer cached.
+COPY backend/prisma/schema.prisma backend/prisma/
 COPY backend/prisma.config.ts backend/
-# postinstall runs `prisma generate`.
 RUN pnpm install --frozen-lockfile --filter backend
 # pnpm-workspace.yaml skips the engines' install script, so fetch the schema engine now while the
 # build is root, instead of at `migrate deploy` time as the unprivileged user.
 RUN cd backend && node_modules/.bin/prisma version
+COPY backend/prisma backend/prisma
 COPY backend/tsconfig.json backend/tsconfig.build.json backend/nest-cli.json backend/
 COPY backend/src backend/src
 COPY backend/scripts backend/scripts
